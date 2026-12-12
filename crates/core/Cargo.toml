@@ -1,0 +1,15 @@
+[package]
+name = "telespec-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+slint.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+url.workspace = true
+regex.workspace = true
+html-escape.workspace = true
+open.workspace = true

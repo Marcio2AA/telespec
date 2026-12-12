@@ -1,0 +1,62 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+
+[workspace.dependencies]
+slint = { version = "1.19", features = ["raw-window-handle-06", "image-default-formats"] }
+slint-build = "1.19"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls", "gzip", "brotli", "deflate", "form", "cookies", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+url = "2.5"
+regex = "1.13"
+html-escape = "0.3"
+open = "5.4"
+tiny_http = "0.12"
+tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+base64 = "0.23"
+sha2 = "0.11"
+sha1 = "0.11"
+hex = "0.4"
+urlencoding = "2.1"
+telespec-core = { path = "crates/core" }
+telespec-twitch = { path = "crates/twitch" }
+telespec-kick = { path = "crates/kick" }
+telespec-youtube = { path = "crates/youtube" }
+telespec-system = { path = "crates/system" }
+telespec-ui = { path = "crates/ui" }
+
+[package]
+name = "telespec"
+version.workspace = true
+edition.workspace = true
+description = "Player nativo de lives da Twitch, da Kick e do YouTube (Rust + Slint + libmpv)"
+
+[dependencies]
+slint.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+url.workspace = true
+regex.workspace = true
+glow = "0.18"
+raw-window-handle = "0.6"
+rfd = "0.18"
+telespec-core.workspace = true
+telespec-twitch.workspace = true
+telespec-kick.workspace = true
+telespec-youtube.workspace = true
+telespec-system.workspace = true
+telespec-ui.workspace = true
+
+[build-dependencies]
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 4
