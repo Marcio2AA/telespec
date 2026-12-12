@@ -1,0 +1,164 @@
+// Cartão de live: miniatura 16:9 + avatar, título, canal e categoria
+import { Theme } from "Theme.slint";
+import { Item } from "backend.slint";
+import { Backend } from "backend.slint";
+import { Avatar } from "Avatar.slint";
+import { Tag } from "widgets.slint";
+
+export component StreamCard inherits Rectangle {
+    in property <Item> info;
+    in property <bool> can-add;
+    callback clicked();
+    callback add-clicked();
+    callback game-clicked();
+
+    property <bool> is-youtube: root.info.platform == "youtube";
+    property <length> thumb-h: root.width * 9 / 16;
+
+    ma := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+
+        // anel roxo ao passar o mouse
+        if ma.has-hover: Rectangle {
+            x: -3px;
+            y: -3px;
+            width: root.width + 6px;
+            height: root.thumb-h + 6px;
+            border-radius: Theme.radius + 3px;
+            background: Theme.accent;
+            transform-scale-x: 102.5%;
+            transform-scale-y: 102.5%;
+        }
+
+        thumb := Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.thumb-h;
+            border-radius: Theme.radius;
+            background: Theme.surface2;
+            clip: true;
+            transform-scale-x: ma.has-hover ? 102.5% : 100%;
+            transform-scale-y: ma.has-hover ? 102.5% : 100%;
+            animate transform-scale-x, transform-scale-y { duration: 120ms; easing: ease-out-quad; }
+
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.info.thumb;
+                image-fit: cover;
+            }
+            Tag {
+                x: 8px;
+                y: 8px;
+                text: "AO VIVO";
+                background: Theme.live;
+            }
+            // "＋ Abrir junto" (multistream)
+            if root.can-add && ma.has-hover: Rectangle {
+                x: parent.width - self.width - 8px;
+                y: 8px;
+                width: add-t.preferred-width + 16px;
+                height: 28px;
+                border-radius: 6px;
+                background: add-ta.has-hover ? Theme.accent : #000000dd;
+                add-t := Text {
+                    text: "＋ Abrir junto";
+                    color: white;
+                    font-size: 12px;
+                    font-weight: 700;
+                }
+                add-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.add-clicked();
+                    }
+                }
+            }
+            Tag {
+                x: 8px;
+                y: parent.height - self.height - 8px;
+                text: Theme.fmt-viewers(max(0, root.info.viewers)) + " espectadores";
+                bold: false;
+                font-size: 12px;
+                width: self.preferred-width + 2px;
+                background: #000000cc;
+            }
+            // favorito
+            if root.info.login != "" && (root.info.favorite || ma.has-hover): Rectangle {
+                x: parent.width - self.width - 8px;
+                y: parent.height - self.height - 8px;
+                width: 30px;
+                height: 28px;
+                border-radius: 6px;
+                background: fav-ta.has-hover ? #000000ee : #000000aa;
+                Text {
+                    text: root.info.favorite ? "★" : "☆";
+                    color: root.info.favorite ? Theme.star : white;
+                    font-size: 17px;
+                }
+                fav-ta := TouchArea {
+                    mouse-cursor: root.info.account-follow ? default : pointer;
+                    clicked => {
+                        Backend.toggle-favorite(root.info);
+                    }
+                }
+                Tooltip {
+                    text: @markdown("\{root.info.account-follow ? (root.is-youtube ? "Você é inscrito neste canal" : "Você já segue este canal na Twitch") : root.info.favorite ? "Tirar dos favoritos" : "Favoritar (aparece em Seguidos)"}");
+                }
+            }
+        }
+
+        HorizontalLayout {
+            x: 0;
+            y: root.thumb-h + 10px;
+            width: root.width;
+            height: root.height - self.y;
+            spacing: 10px;
+            alignment: start;
+            if root.info.avatar.width > 0: VerticalLayout {
+                alignment: start;
+                Avatar {
+                    width: 36px;
+                    height: 36px;
+                    source: root.info.avatar;
+                    fallback: root.info.name;
+                    platform: root.info.platform == "" ? "twitch" : root.info.platform;
+                }
+            }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: start;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.info.title;
+                    color: ma.has-hover ? Theme.accent-hover : Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.info.name;
+                    color: Theme.text-dim;
+                    font-size: 13px;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.info.game;
+                    color: game-ta.has-hover ? Theme.accent-hover : Theme.text-dim;
+                    font-size: 13px;
+                    overflow: elide;
+                    game-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.game-clicked();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

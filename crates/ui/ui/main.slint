@@ -1,1 +1,287 @@
-export component Placeholder inherits Window { Text { text: "TeleSpec"; } }
+// Janela principal do TeleSpec (porte do Main.qml): tela de entrada, barra lateral, navegação,
+// player, diálogos, aviso flutuante (toast), aviso de atualização e atalhos de teclado.
+import { Theme } from "Theme.slint";
+import { Item, SlotData, ChatPart, ChatLine, YtChannelChoice, YtAccount, Backend, UiPrefs, Updater } from "backend.slint";
+import { Nav } from "state.slint";
+import { TButton } from "TButton.slint";
+import { Sidebar } from "Sidebar.slint";
+import { BrowsePage } from "BrowsePage.slint";
+import { PlayerPage, PlayerCtl } from "PlayerPage.slint";
+import { SetupPage } from "SetupPage.slint";
+import { AddStreamDialog } from "AddStreamDialog.slint";
+import { WebTokenDialog } from "WebTokenDialog.slint";
+import { KickLoginDialog } from "KickLoginDialog.slint";
+import { YouTubeLoginDialog } from "YouTubeLoginDialog.slint";
+
+export { Item, SlotData, ChatPart, ChatLine, YtChannelChoice, YtAccount, Backend, UiPrefs, Updater, Nav, Theme }
+
+export component AppWindow inherits Window {
+    title: Backend.current.name != "" ? Backend.current.name + " — TeleSpec" : "TeleSpec";
+    icon: @image-url("img/icon.svg");
+    preferred-width: 1440px;
+    preferred-height: 860px;
+    min-width: 900px;
+    min-height: 560px;
+    background: Theme.bg;
+    default-font-size: 14px;
+    full-screen <=> Nav.fullscreen;
+
+    // pula a tela de entrada (depuração/testes)
+    in-out property <bool> force-ui;
+    // entrou na interface (pela tela de login, com pelo menos uma conta conectada)
+    in-out property <bool> entered;
+    property <bool> any-logged: Backend.logged-in || Backend.kick-logged-in || Backend.yt-account;
+    // saiu de todas as contas: volta para a tela de entrada
+    changed any-logged => {
+        if !self.any-logged && Backend.ready {
+            self.entered = false;
+        }
+    }
+    // a API da Kick não informa quem você segue: ao conectar a Kick, já importa a lista pela sessão do navegador
+    property <bool> kick-on: Backend.kick-logged-in;
+    changed kick-on => {
+        if self.kick-on && !Backend.kick-web-active {
+            Backend.import-browser-sessions();
+        }
+    }
+
+    // ---------- aviso flutuante (toast)
+    property <string> toast-text;
+    property <bool> toast-on;
+    // mostra um aviso flutuante por 5 s (Backend.toast / Updater.notice do Palco)
+    public function show-toast(msg: string) {
+        self.toast-text = msg;
+        self.toast-on = true;
+        toast-timer.running = false;
+        toast-timer.running = true;
+    }
+    // fechou a última live (Backend.stopRequested): sai da tela cheia e volta para a navegação
+    public function stop-requested() {
+        Nav.fullscreen = false;
+        Nav.page = "browse";
+    }
+    toast-timer := Timer {
+        interval: 5000ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.toast-on = false;
+        }
+    }
+
+    // ---------- foco do teclado volta para os atalhos quando pedido (Nav.refocus)
+    property <int> focus-tick: Nav.focus-tick;
+    changed focus-tick => {
+        keys.focus();
+    }
+    forward-focus: keys;
+
+    property <bool> in-player: Nav.page == "player" && Nav.dialog == "";
+
+    // índice da live pelo número (1–4); com Shift o texto vem como !@#$ (teclados US e ABNT2)
+    pure function digit-index(t: string) -> int {
+        t == "1" || t == "!" ? 0 : t == "2" || t == "@" ? 1 : t == "3" || t == "#" ? 2 : t == "4" || t == "$" ? 3 : -1
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape && Nav.fullscreen {
+                Nav.fullscreen = false;
+                return accept;
+            }
+            if e.modifiers.control && (e.text == "b" || e.text == "B" || e.text == "\u{2}") {
+                if !Nav.fullscreen {
+                    UiPrefs.set-sidebar-visible(!UiPrefs.sidebar-visible);
+                }
+                return accept;
+            }
+            if e.modifiers.control || e.modifiers.alt || e.modifiers.meta || !root.in-player {
+                return reject;
+            }
+            let di = root.digit-index(e.text);
+            if di >= 0 {
+                if di < Backend.stream-count {
+                    if e.modifiers.shift || e.text == "!" || e.text == "@" || e.text == "#" || e.text == "$" {
+                        Backend.set-chat-index(Backend.order[di]);
+                    } else {
+                        Backend.set-focus(Backend.order[di]);
+                    }
+                }
+                return accept;
+            }
+            if e.text == "f" || e.text == "F" {
+                PlayerCtl.toggle-fullscreen();
+                return accept;
+            }
+            if e.text == " " {
+                PlayerCtl.toggle-pause();
+                return accept;
+            }
+            if e.text == "m" || e.text == "M" {
+                PlayerCtl.toggle-mute();
+                return accept;
+            }
+            if e.text == "c" || e.text == "C" {
+                PlayerCtl.toggle-chat();
+                return accept;
+            }
+            if e.text == Key.LeftArrow {
+                PlayerCtl.seek-by(-10);
+                return accept;
+            }
+            if e.text == Key.RightArrow {
+                PlayerCtl.seek-by(10);
+                return accept;
+            }
+            if e.text == Key.UpArrow {
+                PlayerCtl.change-volume(5);
+                return accept;
+            }
+            if e.text == Key.DownArrow {
+                PlayerCtl.change-volume(-5);
+                return accept;
+            }
+            if (e.text == "a" || e.text == "A") && Backend.stream-count < Backend.max-streams {
+                PlayerCtl.open-picker();
+                return accept;
+            }
+            reject
+        }
+
+        HorizontalLayout {
+            if !Nav.fullscreen && UiPrefs.sidebar-visible: Sidebar {
+                width: 260px;
+                open-player => {
+                    Nav.page = "player";
+                    Nav.refocus();
+                }
+                browsed => {
+                    Nav.page = "browse";
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                // as duas páginas ficam vivas (rolagem e chat não se perdem ao trocar)
+                BrowsePage {
+                    visible: Nav.page != "player";
+                }
+                PlayerPage {
+                    visible: Nav.page == "player";
+                }
+            }
+        }
+
+        // ---------- tela de entrada
+        if !root.entered && !root.force-ui: SetupPage {
+            enter => {
+                root.entered = true;
+                Nav.refocus();
+            }
+        }
+
+        // ---------- diálogos
+        if Nav.dialog == "picker": AddStreamDialog { }
+        if Nav.dialog == "webtoken": WebTokenDialog { }
+        if Nav.dialog == "kick": KickLoginDialog { }
+        if Nav.dialog == "youtube": YouTubeLoginDialog { }
+
+        // ---------- atualização disponível (updater.py)
+        if Updater.state != "" && !Nav.fullscreen: Rectangle {
+            x: root.width - self.width - 20px;
+            y: root.height - self.height - 20px;
+            width: 330px;
+            height: upd.preferred-height;
+            border-radius: 12px;
+            background: Theme.surface2;
+            border-width: 1px;
+            border-color: Updater.state == "error" ? Theme.error : Theme.accent;
+            TouchArea { }
+            upd := VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                Text {
+                    text: Updater.state == "error" ? "Atualização do TeleSpec" : "TeleSpec " + Updater.latest-version + " disponível";
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 700;
+                }
+                Text {
+                    wrap: word-wrap;
+                    color: Updater.state == "error" ? Theme.error : Theme.text-dim;
+                    font-size: 12px;
+                    text: Updater.state == "error" ? Updater.message
+                        : Updater.state == "downloading" ? "Baixando… \{Math.round(Updater.progress * 100)}%"
+                        : Updater.state == "installing" ? "Instalando — o TeleSpec vai fechar e abrir de novo."
+                        : Updater.can-install ? "Você está na " + Updater.current-version + ". Atualizar agora fecha e reabre o TeleSpec."
+                        : "Você está na " + Updater.current-version + ". " + Updater.manual-hint;
+                }
+                if Updater.state == "downloading": Rectangle {
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.surface3;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * Updater.progress;
+                        border-radius: 2px;
+                        background: Theme.accent;
+                    }
+                }
+                if Updater.state == "available" || Updater.state == "error": HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    TButton {
+                        ghost: true;
+                        text: Updater.state == "error" ? "Fechar" : "Depois";
+                        clicked => {
+                            Updater.dismiss();
+                        }
+                    }
+                    if Updater.state == "available" && !Updater.can-install: TButton {
+                        text: "Abrir página";
+                        clicked => {
+                            Updater.open-page();
+                        }
+                    }
+                    if Updater.can-install: TButton {
+                        primary: true;
+                        text: Updater.state == "error" ? "Tentar de novo" : "Atualizar";
+                        clicked => {
+                            Updater.install();
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- aviso flutuante (ex.: resultado da importação pelo navegador, que vem do menu)
+        toast := Rectangle {
+            property <length> w: min(toast-t.preferred-width + 36px, root.width - 80px);
+            x: (root.width - self.w) / 2;
+            y: root.height - self.height - 28px;
+            width: self.w;
+            height: toast-t.preferred-height + 24px;
+            border-radius: 10px;
+            background: Theme.surface3;
+            border-width: 1px;
+            border-color: Theme.border;
+            opacity: root.toast-on ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: 180ms; }
+            toast-t := Text {
+                x: 12px;
+                width: parent.width - 24px;
+                text: root.toast-text;
+                color: Theme.text;
+                font-size: 14px;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                clicked => {
+                    root.toast-on = false;
+                }
+            }
+        }
+    }
+}

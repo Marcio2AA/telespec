@@ -1,0 +1,164 @@
+// Linha da barra lateral (canal seguido) ou do resultado de busca
+import { Theme } from "Theme.slint";
+import { Item, Backend } from "backend.slint";
+import { Avatar } from "Avatar.slint";
+import { Pill } from "widgets.slint";
+
+export component ChannelRow inherits Rectangle {
+    in property <Item> info;
+    in property <bool> compact;
+    in property <bool> active;
+    // mostra "+" (adicionar à multistream) ao passar o mouse
+    in property <bool> can-add;
+    // selo da plataforma no avatar (a coluna lateral só mostra no modo "Todos")
+    in property <bool> show-platform: true;
+    callback clicked();
+    callback add-clicked();
+    // YouTube: abrir a página do canal (vídeos e shorts)
+    callback channel-clicked();
+
+    property <bool> is-youtube: root.info.platform == "youtube";
+    property <bool> hover: ma.has-hover;
+    property <bool> show-add: root.can-add && root.info.live && root.hover;
+    property <string> sub-text: root.info.live ? (root.info.game != "" ? root.info.game : root.info.title) : (root.compact ? "" : "Offline");
+    property <string> fav-tip: root.info.account-follow ? (root.is-youtube ? "Você é inscrito neste canal" : "Você já segue este canal na Twitch") : root.info.favorite ? "Tirar dos favoritos" : "Favoritar (aparece em Seguidos)";
+
+    height: root.compact ? 44px : 56px;
+    border-radius: 6px;
+    background: root.active ? Theme.surface3 : root.hover ? Theme.surface2 : transparent;
+
+    ma := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Avatar {
+                    width: root.compact ? 30px : 40px;
+                    height: self.width;
+                    source: root.info.avatar;
+                    fallback: root.info.name;
+                    dim: !root.info.live;
+                    platform: root.show-platform ? (root.info.platform == "" ? "twitch" : root.info.platform) : "";
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 0px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.info.name;
+                    color: root.info.live ? Theme.text : Theme.text-faint;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                if root.sub-text != "": Text {
+                    text: root.sub-text;
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+            // YouTube ao vivo: o clique abre a live; este botão abre a página do canal (vídeos, shorts)
+            if root.is-youtube && root.info.live && root.info.login != "" && root.hover: VerticalLayout {
+                alignment: center;
+                ch := Pill {
+                    text: "Canal ›";
+                    font-size: 11px;
+                    pad: 14px;
+                    height: 24px;
+                    border-radius: 5px;
+                    background: self.hovered ? Theme.youtube : Theme.surface3;
+                    tip: "Ver os vídeos e shorts do canal";
+                    clicked => {
+                        root.channel-clicked();
+                    }
+                }
+            }
+            // YouTube nos resultados de busca: inscrever-se direto pelo TeleSpec
+            if root.is-youtube && !root.compact && Backend.yt-account && root.info.login != "": VerticalLayout {
+                alignment: center;
+                Pill {
+                    text: root.info.yt-pending ? "Aguarde…" : root.info.account-follow ? (self.hovered ? "Cancelar" : "Inscrito ✓") : "Inscrever-se";
+                    text-color: root.info.account-follow ? Theme.text : #0f0f0f;
+                    font-size: 11px;
+                    pad: 18px;
+                    height: 24px;
+                    busy: root.info.yt-pending;
+                    background: root.info.account-follow ? (self.hovered ? #3a3a42 : Theme.surface3) : (self.hovered ? #ffffff : #e8e8e8);
+                    clicked => {
+                        Backend.yt-toggle-subscribe(root.info);
+                    }
+                }
+            }
+            // favorito (Kick e Twitch; YouTube sem conta): fica no PC e aparece em Seguidos
+            if root.info.login != "" && !root.compact && !(root.is-youtube && Backend.yt-account) && (root.info.favorite || root.hover): Rectangle {
+                width: 22px;
+                Text {
+                    text: root.info.favorite ? "★" : "☆";
+                    color: root.info.favorite ? Theme.star : fav-ta.has-hover ? Theme.text : Theme.text-dim;
+                    font-size: 18px;
+                }
+                fav-ta := TouchArea {
+                    mouse-cursor: root.info.account-follow ? default : pointer;
+                    clicked => {
+                        Backend.toggle-favorite(root.info);
+                    }
+                }
+                Tooltip {
+                    text: @markdown("\{root.fav-tip}");
+                }
+            }
+            if root.show-add: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 5px;
+                    background: add-ta.has-hover ? Theme.accent : Theme.surface3;
+                    Text {
+                        text: "+";
+                        color: white;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
+                    add-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.add-clicked();
+                        }
+                    }
+                    Tooltip {
+                        text: @markdown("Abrir junto (multistream)");
+                    }
+                }
+            }
+            if root.info.live && !root.show-add: HorizontalLayout {
+                spacing: 4px;
+                alignment: end;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: Theme.live;
+                    }
+                }
+                Text {
+                    text: root.info.viewers >= 0 ? Theme.fmt-viewers(root.info.viewers) : "ao vivo";
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

@@ -82,6 +82,8 @@ impl Player {
     /// - `#ts-live-start=N`: começar N pedaços antes do "ao vivo" (ponte DASH do YouTube);
     /// - `#ts-hls-bitrate=N`: variante do master do YouTube pelo bitrate.
     pub fn load(&mut self, url: &str) {
+        // o crate do YouTube marca a variante do master com a marca antiga do Palco
+        let url = &url.replace("#palco-hls-bitrate=", "#ts-hls-bitrate=");
         self.mpv.set("pause", "no");
         self.cpu_warned = false;
         if let Some((u, rest)) = url.split_once("#ts-vod=") {

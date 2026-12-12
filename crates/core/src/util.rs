@@ -40,6 +40,8 @@ pub fn http() -> &'static reqwest::blocking::Client {
     HTTP.get_or_init(|| {
         reqwest::blocking::Client::builder()
             .user_agent(BROWSER_UA)
+            // o Cloudflare da Kick barra HTTP/1.1 com cabeçalhos em minúsculas (403)
+            .http1_title_case_headers()
             .timeout(Duration::from_secs(15))
             .connect_timeout(Duration::from_secs(10))
             .build()

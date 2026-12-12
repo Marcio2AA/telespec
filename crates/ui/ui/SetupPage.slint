@@ -1,0 +1,284 @@
+// Tela de entrada: Kick, Twitch e YouTube. Só entra no app com pelo menos uma conta conectada.
+import { Theme } from "Theme.slint";
+import { Backend, UiPrefs } from "backend.slint";
+import { Nav } from "state.slint";
+import { TButton } from "TButton.slint";
+import { Avatar } from "Avatar.slint";
+import { Busy, LinkText } from "widgets.slint";
+
+component AccountCard inherits Rectangle {
+    in property <string> platform: "twitch";
+    in property <image> logo;
+    in property <bool> connected;
+    in property <bool> busy;
+    in property <string> user-name;
+    in property <image> user-avatar;
+    in property <string> error-text;
+    in property <string> hint;
+    callback connect-clicked();
+    callback cancel-clicked();
+    callback open-browser-clicked();
+
+    horizontal-stretch: 1;
+    height: 250px;
+    border-radius: 12px;
+    background: Theme.surface2;
+    border-color: root.connected ? Theme.platform-color(root.platform) : Theme.border;
+    border-width: root.connected ? 2px : 1px;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                width: 56px;
+                height: 56px;
+                source: root.logo;
+                image-fit: contain;
+            }
+        }
+        Text {
+            horizontal-alignment: center;
+            text: Theme.platform-name(root.platform);
+            color: Theme.text;
+            font-size: 20px;
+            font-weight: 700;
+        }
+        Rectangle {
+            vertical-stretch: 1;
+        }
+
+        // conectado
+        if root.connected: VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Avatar {
+                    width: 26px;
+                    height: 26px;
+                    source: root.user-avatar;
+                    fallback: root.user-name;
+                }
+                Text {
+                    text: root.user-name;
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 700;
+                    overflow: elide;
+                    max-width: 150px;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                horizontal-alignment: center;
+                text: "✓  Conta conectada";
+                color: Theme.ok;
+                font-size: 14px;
+                font-weight: 700;
+            }
+        }
+
+        // aguardando o navegador
+        if !root.connected && root.busy: VerticalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                text: "Faça login no navegador e autorize — o TeleSpec continua sozinho.";
+                color: Theme.text-dim;
+                font-size: 13px;
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 14px;
+                if root.hint != "": LinkText {
+                    text: root.hint;
+                    color: Theme.accent-hover;
+                    font-size: 13px;
+                    clicked => {
+                        root.open-browser-clicked();
+                    }
+                }
+                LinkText {
+                    text: "Cancelar";
+                    color: Theme.text-dim;
+                    font-size: 13px;
+                    underline-always: true;
+                    clicked => {
+                        root.cancel-clicked();
+                    }
+                }
+            }
+        }
+
+        if !root.connected && !root.busy && root.error-text != "": Text {
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: 48px;
+            text: root.error-text;
+            color: Theme.error;
+            font-size: 12px;
+        }
+
+        if !root.connected: HorizontalLayout {
+            alignment: center;
+            TButton {
+                width: 180px;
+                primary: true;
+                enabled: !root.busy;
+                text: root.busy ? "Aguardando…" : "Conectar";
+                clicked => {
+                    root.connect-clicked();
+                }
+            }
+        }
+    }
+}
+
+export component SetupPage inherits Rectangle {
+    callback enter();
+    background: Theme.bg;
+
+    // o usuário clicou em "Conectar" nesta tela: aí mostramos o ✓ e esperamos o "Continuar"
+    property <bool> user-acted;
+    property <bool> any-logged: Backend.logged-in || Backend.kick-logged-in || Backend.yt-account;
+    // já estava logado ao abrir o app: entra direto
+    property <bool> auto-go: Backend.ready && root.any-logged && !root.user-acted;
+    Timer {
+        interval: 1ms;
+        running: root.auto-go;
+        triggered => {
+            self.running = false;
+            root.enter();
+        }
+    }
+    // engole os cliques (a interface está por baixo)
+    TouchArea { }
+
+    Rectangle {
+        width: min(root.width - 40px, 880px);
+        height: content.preferred-height;
+        border-radius: 14px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        content := VerticalLayout {
+            padding: 32px;
+            spacing: 18px;
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                Rectangle {
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 10px;
+                    background: Theme.accent;
+                    Text {
+                        text: "▶";
+                        color: white;
+                        font-size: 22px;
+                    }
+                }
+                Text {
+                    text: "TeleSpec";
+                    color: Theme.text;
+                    font-size: 26px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                wrap: word-wrap;
+                color: Theme.text-dim;
+                font-size: 14px;
+                text: root.any-logged
+                    ? "Pronto! Se quiser, conecte a outra conta também, ou clique em Continuar."
+                    : "Conecte pelo menos uma conta para começar. Você pode conectar as três.";
+            }
+
+            if !Backend.ready: HorizontalLayout {
+                alignment: center;
+                Busy { }
+            }
+
+            if Backend.ready: HorizontalLayout {
+                spacing: 16px;
+                AccountCard {
+                    platform: "kick";
+                    logo: @image-url("img/kick.svg");
+                    connected: Backend.kick-logged-in;
+                    busy: Backend.kick-login-busy;
+                    user-name: Backend.kick-user-name;
+                    user-avatar: Backend.kick-user-avatar;
+                    error-text: Backend.kick-logged-in ? "" : Backend.kick-login-status;
+                    connect-clicked => {
+                        root.user-acted = true;
+                        if UiPrefs.kick-embedded {
+                            Backend.kick-login("", "");
+                        } else {
+                            Nav.dialog = "kick";
+                        }
+                    }
+                    cancel-clicked => {
+                        Backend.kick-cancel-login();
+                    }
+                }
+                AccountCard {
+                    platform: "twitch";
+                    logo: @image-url("img/twitch.svg");
+                    connected: Backend.logged-in;
+                    busy: Backend.login-busy;
+                    user-name: Backend.user-name;
+                    user-avatar: Backend.user-avatar;
+                    error-text: Backend.error.starts-with("Entre com sua conta") ? "" : Backend.error;
+                    hint: Backend.login-url != "" ? "Abrir de novo" : "";
+                    connect-clicked => {
+                        root.user-acted = true;
+                        Backend.start-login();
+                    }
+                    cancel-clicked => {
+                        Backend.cancel-login();
+                    }
+                    open-browser-clicked => {
+                        Backend.open-login-url();
+                    }
+                }
+                AccountCard {
+                    platform: "youtube";
+                    logo: @image-url("img/youtube.svg");
+                    connected: Backend.yt-account;
+                    busy: Backend.yt-login-busy;
+                    user-name: Backend.yt-user-name;
+                    user-avatar: Backend.yt-user-avatar;
+                    error-text: Backend.yt-account ? "" : Backend.yt-login-status;
+                    connect-clicked => {
+                        root.user-acted = true;
+                        Nav.dialog = "youtube";
+                    }
+                    cancel-clicked => {
+                        Backend.yt-cancel-login();
+                    }
+                }
+            }
+
+            if Backend.ready && root.any-logged: HorizontalLayout {
+                alignment: end;
+                TButton {
+                    width: 180px;
+                    primary: true;
+                    text: "Continuar  →";
+                    clicked => {
+                        root.enter();
+                    }
+                }
+            }
+        }
+    }
+}

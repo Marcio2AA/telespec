@@ -1,0 +1,125 @@
+// Seletor da multistream: seguidos ao vivo + busca por qualquer canal
+import { Theme } from "Theme.slint";
+import { Item, Backend } from "backend.slint";
+import { Nav } from "state.slint";
+import { TButton } from "TButton.slint";
+import { ChannelRow } from "ChannelRow.slint";
+import { Overlay, TField, Busy } from "widgets.slint";
+import { ListView } from "std-widgets.slint";
+
+export component AddStreamDialog inherits Overlay {
+    card-width: 520px;
+    card-height: min(self.height - 80px, 640px);
+    pad: 20px;
+    card-radius: 12px;
+    auto-focus: false;
+
+    property <bool> searching: query.text != "";
+
+    function close() {
+        Nav.dialog = "";
+        Nav.refocus();
+    }
+    function add(info: Item) {
+        if !info.live {
+            return;
+        }
+        Backend.add-stream(info);
+        root.close();
+    }
+    close-requested => {
+        root.close();
+    }
+    init => {
+        Backend.picker-search("");
+        query.focus-input();
+    }
+
+    debounce := Timer {
+        interval: 350ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            Backend.picker-search(query.text);
+        }
+    }
+
+    HorizontalLayout {
+        Text {
+            horizontal-stretch: 1;
+            text: "Adicionar live";
+            color: Theme.text;
+            font-size: 20px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        Text {
+            text: "\{Backend.stream-count} de \{Backend.max-streams} abertas";
+            color: Theme.text-dim;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        TButton {
+            ghost: true;
+            icon-text: "✕";
+            clicked => {
+                root.close();
+            }
+        }
+    }
+
+    query := TField {
+        placeholder: "Nome do canal na Twitch, na Kick ou no YouTube";
+        edited => {
+            debounce.running = false;
+            debounce.running = true;
+        }
+        accepted(t) => {
+            debounce.running = false;
+            // Enter com o nome exato já ao vivo: adiciona direto
+            if Backend.picker-enter(t) {
+                root.close();
+            } else {
+                Backend.picker-search(t);
+            }
+        }
+        escape => {
+            root.close();
+        }
+    }
+
+    Text {
+        text: root.searching ? "Resultados" : "Seguidos ao vivo";
+        color: Theme.text-dim;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.6px;
+    }
+
+    Rectangle {
+        vertical-stretch: 1;
+        ListView {
+            for it in Backend.picker-items: Rectangle {
+                height: 58px;
+                ChannelRow {
+                    y: 0;
+                    width: parent.width - 8px;
+                    info: it;
+                    opacity: it.live ? 1 : 0.6;
+                    clicked => {
+                        root.add(it);
+                    }
+                }
+            }
+        }
+        if Backend.picker-busy && Backend.picker-items.length == 0: Busy { }
+        if Backend.picker-items.length == 0 && !Backend.picker-busy: Text {
+            width: parent.width - 40px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            text: root.searching ? "Nenhum canal encontrado." : "Nenhum outro canal seguido ao vivo.\nDigite o nome de qualquer streamer acima.";
+            color: Theme.text-faint;
+            font-size: 14px;
+        }
+    }
+}

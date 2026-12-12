@@ -1,0 +1,122 @@
+// Cartão de vídeo gravado / short / live do canal do YouTube: miniatura + duração, título e
+// visualizações. Short: miniatura em pé (9:16).
+import { Theme } from "Theme.slint";
+import { Item } from "backend.slint";
+import { Tag } from "widgets.slint";
+
+export component VideoCard inherits Rectangle {
+    in property <Item> info;
+    in property <bool> can-add;
+    // nome do canal embaixo (busca); na página do canal não precisa
+    in property <bool> show-channel;
+    callback clicked();
+    callback add-clicked();
+    callback channel-clicked();
+
+    property <length> thumb-h: root.info.short ? root.width * 16 / 9 : root.width * 9 / 16;
+    property <string> dur: root.info.live ? "AO VIVO" : root.info.duration;
+    property <string> meta-text: root.info.live && root.info.viewers > 0 ? Theme.fmt-viewers(root.info.viewers) + " assistindo" : root.info.meta;
+
+    ma := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.thumb-h;
+            border-radius: Theme.radius;
+            background: Theme.surface2;
+            clip: true;
+            transform-scale-x: ma.has-hover ? 102.5% : 100%;
+            transform-scale-y: ma.has-hover ? 102.5% : 100%;
+            animate transform-scale-x, transform-scale-y { duration: 120ms; easing: ease-out-quad; }
+
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.info.thumb;
+                image-fit: cover;
+            }
+            if root.dur != "": Tag {
+                x: parent.width - self.width - 8px;
+                y: parent.height - self.height - 8px;
+                text: root.dur;
+                font-size: 12px;
+                bold: root.info.live;
+                background: root.info.live ? Theme.live : #000000dd;
+            }
+            if root.info.short: Tag {
+                x: 8px;
+                y: 8px;
+                text: "SHORTS";
+                background: #ff0033;
+            }
+            if root.can-add && ma.has-hover: Rectangle {
+                x: parent.width - self.width - 8px;
+                y: 8px;
+                width: add-t.preferred-width + 16px;
+                height: 28px;
+                border-radius: 6px;
+                background: add-ta.has-hover ? Theme.accent : #000000dd;
+                add-t := Text {
+                    text: "＋ Abrir junto";
+                    color: white;
+                    font-size: 12px;
+                    font-weight: 700;
+                }
+                add-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.add-clicked();
+                    }
+                }
+            }
+            Rectangle {
+                border-radius: Theme.radius;
+                border-color: Theme.accent;
+                border-width: ma.has-hover ? 2px : 0px;
+            }
+        }
+
+        VerticalLayout {
+            x: 0;
+            y: root.thumb-h + 8px;
+            width: root.width;
+            height: root.height - self.y;
+            spacing: 2px;
+            alignment: start;
+            Text {
+                text: root.info.title;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                wrap: word-wrap;
+                overflow: elide;
+                // até 2 linhas
+                max-height: 38px;
+            }
+            if root.show-channel && root.info.name != "": Text {
+                text: root.info.name;
+                color: cta.has-hover ? Theme.text : Theme.text-dim;
+                font-size: 12px;
+                overflow: elide;
+                cta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.channel-clicked();
+                    }
+                }
+            }
+            if root.meta-text != "": Text {
+                text: root.meta-text;
+                color: Theme.text-faint;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+    }
+}

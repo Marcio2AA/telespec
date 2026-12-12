@@ -1,0 +1,89 @@
+// Login web opcional: cookie auth-token do twitch.tv para os tokens de vídeo (anúncios)
+import { Theme } from "Theme.slint";
+import { Backend } from "backend.slint";
+import { Nav } from "state.slint";
+import { TButton } from "TButton.slint";
+import { Overlay, TField } from "widgets.slint";
+
+export component WebTokenDialog inherits Overlay {
+    card-width: 600px;
+
+    function close() {
+        Nav.dialog = "";
+        Nav.refocus();
+    }
+    close-requested => {
+        root.close();
+    }
+
+    Text {
+        text: "Bloqueio de anúncios: login web";
+        color: Theme.text;
+        font-size: 20px;
+        font-weight: 700;
+    }
+    Text {
+        wrap: word-wrap;
+        color: Theme.text-dim;
+        font-size: 13px;
+        line-height-factor: 1.3;
+        text: "Com o seu login do site, o player pede o vídeo como o navegador logado: durante os anúncios (inclusive o da entrada) ele mostra a live numa qualidade menor em vez de esperar. O token fica só neste PC (~/.config/palco, permissão 600) e só é enviado para gql.twitch.tv.";
+    }
+    StyledText {
+        default-color: Theme.text;
+        default-font-size: 13px;
+        text: @markdown("**Mais fácil:** esteja logado na Twitch no seu navegador e clique em *Importar do Navegador* — o TeleSpec lê o token sozinho. **Ou**, à mão:\n\n1. Abra **twitch.tv** no navegador, logado\n2. Aperte **F12** → aba **Armazenamento** (Firefox) ou **Aplicativo** (Chrome)\n3. **Cookies** → https://www.twitch.tv → copie o **valor** de **auth-token**\n\n<font color=\"#adadb8\">Se você sair da conta no navegador, esse token deixa de valer.</font>");
+    }
+    field := TField {
+        password: true;
+        mono: true;
+        thick-border: true;
+        placeholder: "Cole aqui o valor do auth-token";
+        accepted(t) => {
+            Backend.set-web-token(t);
+        }
+        escape => {
+            root.close();
+        }
+    }
+    if Backend.web-token-status != "": Text {
+        wrap: word-wrap;
+        text: Backend.web-token-status;
+        color: Backend.web-token-user != "" ? Theme.ok : Backend.web-token-busy ? Theme.text-dim : Theme.error;
+        font-size: 13px;
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        if Backend.web-token-user != "": TButton {
+            ghost: true;
+            text: "Remover token";
+            clicked => {
+                Backend.clear-web-token();
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        TButton {
+            primary: true;
+            text: "Importar do Navegador";
+            clicked => {
+                Backend.import-browser-sessions();
+            }
+        }
+        TButton {
+            text: "Fechar";
+            clicked => {
+                root.close();
+            }
+        }
+        TButton {
+            primary: true;
+            text: Backend.web-token-busy ? "Verificando…" : "Salvar";
+            enabled: field.text.character-count > 10 && !Backend.web-token-busy;
+            clicked => {
+                Backend.set-web-token(field.text);
+            }
+        }
+    }
+}

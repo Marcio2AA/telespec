@@ -1,0 +1,58 @@
+// Botão do app (porte do TButton.qml): normal, primário (roxo) ou fantasma (transparente).
+import { Theme } from "Theme.slint";
+
+export component TButton inherits Rectangle {
+    in property <string> text;
+    // ícone/símbolo antes do texto (ex.: "⟳")
+    in property <string> icon-text;
+    in property <bool> primary;
+    in property <bool> ghost;
+    in property <bool> enabled: true;
+    in property <length> font-size: 14px;
+    in property <color> text-color: Theme.text;
+    // dica ao passar o mouse ("" = sem dica)
+    in property <string> tip;
+    out property <bool> hovered: ta.has-hover;
+    callback clicked();
+
+    property <string> label: root.icon-text != "" ? (root.text != "" ? root.icon-text + "  " + root.text : root.icon-text) : root.text;
+    // botão estreito (só ícone): a margem lateral encolhe para o símbolo caber
+    property <length> hpad: min(14px, max(0px, (root.width - t.preferred-width) / 2));
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    min-width: t.min-width + 28px;
+    preferred-width: t.preferred-width + 28px;
+    min-height: t.preferred-height + 16px;
+    preferred-height: t.preferred-height + 16px;
+    border-radius: 6px;
+    background: root.primary ? (ta.pressed ? #6b21d6 : ta.has-hover ? Theme.accent-hover : Theme.accent)
+        : root.ghost ? (ta.pressed ? #3a3a42 : ta.has-hover ? #2a2a31 : transparent)
+        : (ta.pressed ? #3a3a42 : ta.has-hover ? #35353c : Theme.surface3);
+    opacity: root.enabled ? 1 : 0.45;
+    animate background { duration: 90ms; }
+
+    t := Text {
+        x: root.hpad;
+        width: parent.width - 2 * root.hpad;
+        min-width: 0px;
+        text: root.label;
+        font-size: root.font-size;
+        font-weight: 600;
+        color: root.enabled ? root.text-color : Theme.text-faint;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    if root.tip != "": Tooltip {
+        text: @markdown("\{root.tip}");
+    }
+}

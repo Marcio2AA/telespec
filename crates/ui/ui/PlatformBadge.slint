@@ -1,0 +1,21 @@
+// Selo da plataforma: quadradinho com "K" (Kick, verde), "T" (Twitch, roxo) ou ▶ (YouTube, vermelho)
+import { Theme } from "Theme.slint";
+
+export component PlatformBadge inherits Rectangle {
+    in property <string> platform: "twitch";
+    in property <length> size: 14px;
+    // borda da cor do fundo (some quando 0)
+    in property <length> border: self.size >= 14px ? 2px : 1px;
+    width: root.size;
+    height: root.size;
+    border-radius: Math.round(root.size / 1px * 0.28) * 1px;
+    background: Theme.platform-color(root.platform);
+    border-color: Theme.bg;
+    border-width: root.border;
+    Text {
+        text: root.platform == "kick" ? "K" : root.platform == "youtube" ? "▶" : "T";
+        color: root.platform == "kick" ? #0b0b0b : white;
+        font-size: Math.round(root.size / 1px * 0.62) * 1px;
+        font-weight: 700;
+    }
+}

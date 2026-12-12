@@ -1,0 +1,276 @@
+// Painel do chat: cabeçalho (ou abas, uma por live), mensagens com emotes e campo de envio.
+import { Theme } from "Theme.slint";
+import { Backend, SlotData, ChatLine, ChatPart } from "backend.slint";
+import { Nav } from "state.slint";
+import { Avatar } from "Avatar.slint";
+import { TField } from "widgets.slint";
+import { ListView } from "std-widgets.slint";
+
+// Um pedaço da mensagem: palavra, link ou emote. O FlexboxLayout de fora quebra a linha.
+component PartItem inherits Rectangle {
+    in property <ChatPart> d;
+    in property <bool> italic;
+    in property <length> max-w;
+    property <length> eh: root.d.h > 0 ? root.d.h * 1px : 28px;
+    HorizontalLayout {
+        if root.d.emote: Image {
+            source: root.d.img;
+            height: root.eh;
+            // BTTV/FFZ não informam a largura: usa a proporção da imagem
+            width: root.d.w > 0 ? root.d.w * 1px : (self.source.height > 0 ? root.eh * self.source.width / self.source.height : root.eh);
+            image-fit: contain;
+            Tooltip {
+                text: @markdown("\{root.d.text}");
+            }
+        }
+        if !root.d.emote: Text {
+            text: root.d.text;
+            max-width: root.max-w;
+            wrap: char-wrap;
+            color: root.d.link ? Theme.accent-hover : Theme.text;
+            font-size: 13px;
+            font-italic: root.italic;
+            vertical-alignment: center;
+            if root.d.link: TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    Backend.open-url(root.d.text);
+                }
+            }
+        }
+    }
+}
+
+// aba do chat (uma por live aberta): a selecionada mostra o nome; as outras só o avatar
+component ChatTab inherits Rectangle {
+    in property <int> idx;
+    in property <length> sel-width;
+    property <SlotData> slot: Backend.slots[root.idx];
+    property <bool> sel: Backend.chat-index == root.idx;
+    property <bool> unread: !root.sel && root.idx < Backend.chat-unread.length && Backend.chat-unread[root.idx];
+    width: root.sel ? root.sel-width : 38px;
+    background: ta.has-hover && !root.sel ? Theme.surface2 : transparent;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Avatar {
+                width: 22px;
+                height: 22px;
+                source: root.slot.info.avatar;
+                fallback: root.slot.info.name;
+                dim: !root.sel;
+                platform: root.slot.info.platform;
+            }
+        }
+        if root.sel: Text {
+            horizontal-stretch: 1;
+            text: root.slot.info.name;
+            color: Theme.text;
+            font-size: 12px;
+            font-weight: 700;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        if root.unread: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.accent-hover;
+            }
+        }
+    }
+    if root.sel: Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: Theme.platform-color(root.slot.info.platform);
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            Backend.set-chat-index(root.idx);
+        }
+    }
+    Tooltip {
+        text: @markdown("\{root.slot.info.name + (root.slot.info.title != "" ? " — " + root.slot.info.title : "")}");
+    }
+}
+
+export component ChatPanel inherits Rectangle {
+    background: Theme.surface;
+
+    // live cujo chat está na tela (com várias lives, escolhida pelas abas)
+    property <SlotData> cslot: Backend.slots[Backend.chat-index];
+    property <bool> multi: Backend.stream-count > 1;
+    property <string> plat: root.cslot.info.platform;
+    property <bool> can-type: root.cslot.chat-can-send && !root.cslot.info.vod;
+    property <string> to-whom: root.can-type ? (root.multi ? "Mensagem para " + root.cslot.info.name : "Enviar mensagem") : "Conectando ao chat…";
+    // segue o fim da lista enquanto o usuário não sobe
+    property <bool> follow: true;
+    // trocou de chat: volta a seguir o fim
+    property <int> chat-idx: Backend.chat-index;
+    changed chat-idx => {
+        root.follow = true;
+        list.content-y = min(0px, list.visible-height - list.content-height);
+    }
+
+    // borda esquerda
+    Rectangle {
+        x: 0;
+        width: 1px;
+        background: Theme.border;
+    }
+
+    VerticalLayout {
+        padding-left: 1px;
+
+        Rectangle {
+            height: 46px;
+            if !root.multi: Text {
+                text: root.plat == "kick" ? "CHAT DA KICK" : root.plat == "youtube" ? "CHAT DO YOUTUBE" : "CHAT DA STREAM";
+                color: Theme.text-dim;
+                font-size: 12px;
+                font-weight: 700;
+                letter-spacing: 0.8px;
+            }
+            // abas: uma por live aberta
+            if root.multi: HorizontalLayout {
+                x: 6px;
+                width: parent.width - 6px - 28px;
+                spacing: 2px;
+                alignment: start;
+                for i in Backend.order: ChatTab {
+                    idx: i;
+                    sel-width: min(170px, parent.width - (Backend.stream-count - 1) * 40px - 2px * (Backend.stream-count - 1));
+                }
+            }
+            Rectangle {
+                x: parent.width - 14px - self.width;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.cslot.chat-connected ? Theme.ok : Theme.text-faint;
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            list := ListView {
+                // gruda no fim enquanto o usuário não sobe a lista
+                scrolled => {
+                    root.follow = self.content-y <= self.visible-height - self.content-height + 4px;
+                }
+                changed content-height => {
+                    if root.follow {
+                        self.content-y = min(0px, self.visible-height - self.content-height);
+                    }
+                }
+                for m in Backend.chat-lines: VerticalLayout {
+                    // aviso do sistema / mensagem apagada: texto corrido
+                    if m.system || m.parts.length == 0: FlexboxLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        spacing-horizontal: 4px;
+                        if !m.system: Text {
+                            text: m.name + ":";
+                            color: m.color;
+                            font-weight: 700;
+                            font-size: 13px;
+                        }
+                        Text {
+                            max-width: list.visible-width - 32px;
+                            text: m.text;
+                            wrap: word-wrap;
+                            color: m.system ? Theme.text-faint : Theme.text;
+                            font-italic: m.system;
+                            font-size: 13px;
+                        }
+                    }
+                    // mensagem normal: insígnias, nome, palavras e emotes animados
+                    if !m.system && m.parts.length > 0: FlexboxLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        spacing-horizontal: 4px;
+                        spacing-vertical: 1px;
+                        cross-axis-alignment: center;
+                        for b in m.badges: Image {
+                            source: b;
+                            width: 18px;
+                            height: 18px;
+                        }
+                        Text {
+                            text: (m.reply ? "↪ " : "") + m.name + ":";
+                            color: m.color;
+                            font-weight: 700;
+                            font-size: 13px;
+                        }
+                        for p in m.parts: PartItem {
+                            d: p;
+                            italic: m.italic;
+                            max-w: list.visible-width - 32px;
+                        }
+                    }
+                }
+            }
+            if !root.follow: Rectangle {
+                y: parent.height - self.height - 10px;
+                width: pause-t.preferred-width + 24px;
+                height: 30px;
+                border-radius: 15px;
+                background: Theme.accent;
+                pause-t := Text {
+                    text: "Chat pausado — voltar ao fim ↓";
+                    color: white;
+                    font-size: 12px;
+                    font-weight: 700;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.follow = true;
+                        list.content-y = min(0px, list.visible-height - list.content-height);
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 64px;
+            input := TField {
+                x: 10px;
+                y: 10px;
+                width: parent.width - 20px;
+                height: parent.height - 20px;
+                enabled: root.can-type;
+                max-length: root.plat == "youtube" ? 200 : 500;
+                placeholder: root.cslot.info.vod ? "Vídeo gravado: sem chat ao vivo"
+                    : root.plat == "youtube" ? (!Backend.yt-account ? "Entre com o YouTube para conversar" : root.to-whom)
+                    : root.plat == "kick" ? (!Backend.kick-logged-in ? "Entre com a Kick para conversar" : root.to-whom)
+                    : Backend.logged-in ? root.to-whom : "Entre com a Twitch para conversar";
+                accepted(t) => {
+                    if t != "" {
+                        Backend.send-chat(Backend.chat-index, t);
+                    }
+                    self.text = "";
+                    root.follow = true;
+                }
+                escape => {
+                    Nav.refocus();
+                }
+            }
+        }
+    }
+}

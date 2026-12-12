@@ -1,0 +1,522 @@
+// Tela do player: as lives (1 a 4, em grade ou destaque), controles que aparecem ao mexer o
+// mouse e o chat à direita.
+import { Theme } from "Theme.slint";
+import { Item, SlotData, Backend, UiPrefs } from "backend.slint";
+import { Nav } from "state.slint";
+import { TButton } from "TButton.slint";
+import { Avatar } from "Avatar.slint";
+import { StreamTile } from "StreamTile.slint";
+import { ChatPanel } from "ChatPanel.slint";
+import { TSlider, DropDown, Pill, LinkText, Tag } from "widgets.slint";
+
+// Ações do player usadas pelos botões e pelos atalhos de teclado (AppWindow).
+export global PlayerCtl {
+    // vaga selecionada
+    public pure function focus-slot() -> SlotData {
+        Backend.slots[Backend.focus-index]
+    }
+    public function toggle-pause() {
+        if self.focus-slot().used {
+            Backend.toggle-pause(Backend.focus-index);
+        }
+    }
+    public function toggle-mute() {
+        Backend.set-mute-all(!Backend.mute-all);
+    }
+    public function change-volume(d: int) {
+        if self.focus-slot().used {
+            Backend.set-volume(Backend.focus-index, Math.clamp(self.focus-slot().volume + d, 0, 100));
+            Nav.show-controls();
+        }
+    }
+    public function seek-by(d: float) {
+        if self.focus-slot().used && self.focus-slot().info.vod {
+            Backend.seek-relative(Backend.focus-index, d);
+            Nav.show-controls();
+        }
+    }
+    public function open-picker() {
+        Nav.dialog = "picker";
+    }
+    public function toggle-chat() {
+        Backend.save-chat-visible(!Backend.chat-visible);
+    }
+    public function toggle-fullscreen() {
+        Nav.fullscreen = !Nav.fullscreen;
+    }
+}
+
+// retângulo de uma live na área de vídeo
+struct TileRect {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+}
+
+export component PlayerPage inherits Rectangle {
+    background: black;
+
+    property <bool> fullscreen: Nav.fullscreen;
+    property <SlotData> fs: Backend.slots[Backend.focus-index];
+    property <bool> multi: Backend.stream-count > 1;
+    // vídeo gravado / short do YouTube: tem barra de tempo e dá para avançar/voltar
+    property <bool> is-vod: root.fs.info.vod;
+    property <bool> is-yt: root.fs.info.platform == "youtube";
+    property <bool> has-video: root.fs.used;
+
+    function open-channel() {
+        if root.is-yt && root.fs.info.login != "" {
+            Backend.open-yt-channel(root.fs.info);
+            Nav.page = "browse";
+        }
+    }
+
+    // retângulos 16:9 para n lives: "grid" (maior tamanho possível) ou "focus" (1 grande + coluna)
+    pure function layout-rect(pos: int, n: int, w: length, h: length, mode: string) -> TileRect {
+        let g = 3px;
+        // destaque: 1 grande + coluna com as outras
+        let k = max(1, n - 1);
+        let sw = min(w * 0.28, ((h - g * (k - 1)) / k) * 16 / 9);
+        let sh = sw * 9 / 16;
+        let mw = min(w - sw - g, h * 16 / 9);
+        let mh = mw * 9 / 16;
+        let fleft = (w - (mw + g + sw)) / 2;
+        let ftop = (h - (sh * k + g * (k - 1))) / 2;
+        // grade: experimenta 1..4 colunas e fica com a que dá o maior vídeo
+        let v1 = min(w, (h - g * (n - 1)) / n * 16 / 9);
+        let r2 = Math.ceil(n / 2);
+        let v2 = min((w - g) / 2, (h - g * (r2 - 1)) / r2 * 16 / 9);
+        let r3 = Math.ceil(n / 3);
+        let v3 = min((w - g * 2) / 3, (h - g * (r3 - 1)) / r3 * 16 / 9);
+        let v4 = min((w - g * 3) / 4, h * 16 / 9);
+        let ok2 = n >= 2 && v2 > v1 + 0.5px;
+        let c2 = ok2 ? 2 : 1;
+        let b2 = ok2 ? v2 : v1;
+        let ok3 = n >= 3 && v3 > b2 + 0.5px;
+        let c3 = ok3 ? 3 : c2;
+        let b3 = ok3 ? v3 : b2;
+        let ok4 = n >= 4 && v4 > b3 + 0.5px;
+        let c = ok4 ? 4 : c3;
+        let vw = ok4 ? v4 : b3;
+        let rows = Math.ceil(n / c);
+        let vh = vw * 9 / 16;
+        let top = (h - (rows * vh + g * (rows - 1))) / 2;
+        let row = Math.floor(pos / c);
+        let col = Math.mod(pos, c);
+        let in-row = min(c, n - row * c);
+        let left = (w - (in-row * vw + g * (in-row - 1))) / 2;
+        let one = n <= 1;
+        let focus = mode == "focus" && n >= 3;
+        let big = focus && pos == 0;
+        {
+            x: one ? 0px : big ? fleft : focus ? fleft + mw + g : left + col * (vw + g),
+            y: one ? 0px : big ? (h - mh) / 2 : focus ? ftop + (pos - 1) * (sh + g) : top + row * (vh + g),
+            w: one ? w : big ? mw : focus ? sw : vw,
+            h: one ? h : big ? mh : focus ? sh : vh,
+        }
+    }
+
+    // ---------- some com os controles 2,8 s depois do último movimento
+    property <int> activity: Nav.activity-tick;
+    changed activity => {
+        hide-timer.running = false;
+        hide-timer.running = true;
+    }
+    property <int> stream-count: Backend.stream-count;
+    changed stream-count => {
+        Nav.show-controls();
+    }
+    hide-timer := Timer {
+        interval: 2800ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if !root.bar-hover && Nav.dialog != "picker" {
+                Nav.controls-shown = false;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        video-area := Rectangle {
+            horizontal-stretch: 1;
+
+            // uma vaga fixa por live possível; a imagem do vídeo vem do Rust
+            for s[i] in Backend.slots: Rectangle {
+                property <TileRect> r: root.layout-rect(s.pos, Backend.stream-count, video-area.width, video-area.height, Backend.multi-layout);
+                visible: s.used && s.active && s.pos >= 0;
+                x: self.r.x;
+                y: self.r.y;
+                width: self.r.w;
+                height: self.r.h;
+                if s.used: StreamTile {
+                    slot: s;
+                    multi: root.multi;
+                    focused: Backend.focus-index == i;
+                    mute-all: Backend.mute-all;
+                    controls-shown: Nav.controls-shown;
+                    moved => {
+                        Nav.show-controls();
+                    }
+                    activated => {
+                        Backend.set-focus(i);
+                        Nav.refocus();
+                    }
+                    double-clicked => {
+                        PlayerCtl.toggle-fullscreen();
+                    }
+                }
+            }
+
+            if Backend.stream-count == 0: Text {
+                text: "Nenhuma live aberta";
+                color: Theme.text-dim;
+                font-size: 18px;
+            }
+
+            controls := Rectangle {
+                opacity: Nav.controls-shown ? 1 : 0;
+                visible: self.opacity > 0;
+                animate opacity { duration: 180ms; }
+
+                // topo (só com uma live): canal + título
+                if !root.multi && Backend.stream-count > 0: Rectangle {
+                    y: 0;
+                    height: 90px;
+                    background: @linear-gradient(180deg, #000000cc 0%, #00000000 100%);
+                    HorizontalLayout {
+                        x: 14px;
+                        y: 14px;
+                        width: parent.width - 14px - 280px;
+                        height: self.preferred-height;
+                        spacing: 10px;
+                        alignment: start;
+                        if !root.fullscreen: VerticalLayout {
+                            alignment: start;
+                            TButton {
+                                ghost: true;
+                                icon-text: "←";
+                                font-size: 18px;
+                                tip: "Voltar à navegação (o vídeo continua)";
+                                clicked => {
+                                    Nav.page = "browse";
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: start;
+                            Avatar {
+                                width: 40px;
+                                height: 40px;
+                                source: root.fs.info.avatar;
+                                fallback: root.fs.info.name;
+                                live: !root.is-vod;
+                                platform: root.fs.info.platform;
+                                TouchArea {
+                                    enabled: root.is-yt;
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.open-channel();
+                                    }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 1px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                LinkText {
+                                    text: root.fs.info.name;
+                                    color: white;
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                    clickable: root.is-yt;
+                                    tip: root.is-yt ? "Ver os vídeos e shorts do canal" : "";
+                                    clicked => {
+                                        root.open-channel();
+                                    }
+                                }
+                                // estrela de favorito (YouTube com conta: o botão "Inscrever-se" faz o papel dela)
+                                if root.fs.info.login != "" && !(root.is-yt && Backend.yt-account): Rectangle {
+                                    width: 20px;
+                                    Text {
+                                        text: root.fs.info.favorite ? "★" : "☆";
+                                        color: root.fs.info.favorite ? Theme.star : white;
+                                        font-size: 17px;
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            Backend.toggle-favorite(root.fs.info);
+                                        }
+                                    }
+                                    Tooltip {
+                                        text: @markdown("\{root.fs.info.account-follow ? (root.is-yt ? "Você é inscrito neste canal" : "Você já segue este canal na Twitch") : root.fs.info.favorite ? "Tirar dos favoritos" : "Favoritar (aparece em Seguidos)"}");
+                                    }
+                                }
+                                // YouTube: inscrever-se / cancelar direto pelo TeleSpec (API oficial ou sessão do navegador)
+                                if root.is-yt && root.fs.info.login != "": VerticalLayout {
+                                    alignment: center;
+                                    Pill {
+                                        busy: root.fs.info.yt-pending;
+                                        text: root.fs.info.yt-pending ? "Aguarde…" : root.fs.info.account-follow ? (self.hovered ? "Cancelar inscrição" : "Inscrito ✓") : "Inscrever-se";
+                                        text-color: root.fs.info.account-follow ? white : #0f0f0f;
+                                        background: root.fs.info.account-follow ? (self.hovered ? #3a3a42 : #2a2a31) : (self.hovered ? #ffffff : #f1f1f1);
+                                        tip: Backend.yt-account ? "" : "Conecte a conta do YouTube (menu do avatar) para se inscrever";
+                                        clicked => {
+                                            Backend.yt-toggle-subscribe(root.fs.info);
+                                        }
+                                    }
+                                }
+                                // gostei / não gostei (YouTube)
+                                if root.is-yt && root.fs.info.video-id != "": VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 26px;
+                                        border-radius: 13px;
+                                        background: #2a2a31;
+                                        opacity: root.fs.info.rating-busy ? 0.6 : 1;
+                                        HorizontalLayout {
+                                            padding-left: 2px;
+                                            padding-right: 2px;
+                                            Pill {
+                                                property <bool> on: root.fs.info.rating == "like";
+                                                text: (self.on ? "👍 ✓" : "👍") + (root.fs.info.likes != "" ? "  " + root.fs.info.likes : "");
+                                                text-color: self.on ? #3ea6ff : white;
+                                                background: self.hovered ? #3a3a42 : transparent;
+                                                tip: !Backend.yt-account ? "Conecte a conta do YouTube para avaliar" : self.on ? "Tirar o “Gostei”" : "Gostei";
+                                                clicked => {
+                                                    Backend.yt-rate(Backend.focus-index, self.on ? "none" : "like");
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Rectangle {
+                                                    width: 1px;
+                                                    height: 16px;
+                                                    background: #ffffff55;
+                                                }
+                                            }
+                                            Pill {
+                                                property <bool> on: root.fs.info.rating == "dislike";
+                                                text: self.on ? "👎 ✓" : "👎";
+                                                text-color: self.on ? #3ea6ff : white;
+                                                background: self.hovered ? #3a3a42 : transparent;
+                                                tip: !Backend.yt-account ? "Conecte a conta do YouTube para avaliar" : self.on ? "Tirar o “Não gostei”" : "Não gostei";
+                                                clicked => {
+                                                    Backend.yt-rate(Backend.focus-index, self.on ? "none" : "dislike");
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                // seguir na conta só pelo site (as APIs não têm "seguir"): abre o canal no navegador
+                                if root.fs.info.login != "" && !root.is-yt && !root.fs.info.account-follow: LinkText {
+                                    property <string> pname: root.fs.info.platform == "kick" ? "Kick" : "Twitch";
+                                    text: "Seguir na " + self.pname + " ↗";
+                                    color: #c8c8c8;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    tip: "Abre o canal no seu navegador para seguir na sua conta da " + self.pname + ". Depois use “Importar sessão do Navegador” para a lista atualizar. (a ☆ guarda só no PC)";
+                                    clicked => {
+                                        Backend.follow-on-site(root.fs.info);
+                                    }
+                                }
+                            }
+                            Text {
+                                text: root.fs.info.title;
+                                color: #e0e0e0;
+                                font-size: 13px;
+                                overflow: elide;
+                            }
+                            if root.fs.info.game != "": Text {
+                                text: root.fs.info.game;
+                                color: Theme.accent-hover;
+                                font-size: 12px;
+                            }
+                        }
+                    }
+                }
+
+                // base: controles (valem para a live selecionada)
+                if Backend.stream-count > 0: Rectangle {
+                    y: parent.height - self.height;
+                    height: root.is-vod ? 92px : 64px;
+                    background: @linear-gradient(180deg, #00000000 0%, #000000dd 100%);
+                    TouchArea {
+                        changed has-hover => {
+                            root.bar-hover = self.has-hover;
+                            Nav.show-controls();
+                        }
+                    }
+                    // vídeo gravado: barra de tempo (solta o botão -> vai para o ponto)
+                    if root.is-vod: TSlider {
+                        x: 14px;
+                        y: parent.height - 50px - self.height;
+                        width: parent.width - 28px;
+                        height: 20px;
+                        minimum: 0;
+                        maximum: max(1, root.fs.duration);
+                        value: root.fs.position;
+                        track-color: #ffffff44;
+                        fill-color: Theme.youtube;
+                        handle-color: Theme.youtube;
+                        handle-on-hover: true;
+                        grow-on-hover: true;
+                        released(v) => {
+                            Backend.seek(Backend.focus-index, v);
+                        }
+                        changed pressed => {
+                            root.seek-pressed = self.pressed;
+                            root.seek-drag = self.drag-value;
+                        }
+                        changed drag-value => {
+                            root.seek-drag = self.drag-value;
+                        }
+                    }
+                    HorizontalLayout {
+                        x: 10px;
+                        y: parent.height - 10px - self.height;
+                        width: parent.width - 20px;
+                        height: 40px;
+                        spacing: 4px;
+                        if root.multi && !root.fullscreen: TButton {
+                            ghost: true;
+                            icon-text: "←";
+                            font-size: 18px;
+                            tip: "Voltar à navegação (os vídeos continuam)";
+                            clicked => {
+                                Nav.page = "browse";
+                            }
+                        }
+                        TButton {
+                            ghost: true;
+                            icon-text: root.fs.paused ? "▶" : "❚❚";
+                            font-size: 16px;
+                            tip: root.fs.paused ? "Continuar (Espaço)" : "Pausar (Espaço)";
+                            clicked => {
+                                PlayerCtl.toggle-pause();
+                            }
+                        }
+                        TButton {
+                            ghost: true;
+                            icon-text: Backend.mute-all || root.fs.volume == 0 ? "🔇" : "🔊";
+                            tip: Backend.mute-all ? "Ligar o som (M)" : "Sem som (M)";
+                            clicked => {
+                                PlayerCtl.toggle-mute();
+                            }
+                        }
+                        TSlider {
+                            width: 110px;
+                            minimum: 0;
+                            maximum: 100;
+                            value: root.fs.volume;
+                            moved(v) => {
+                                Backend.set-volume(Backend.focus-index, Math.round(v));
+                            }
+                        }
+                        if root.fs.info.login != "" && !root.is-vod: HorizontalLayout {
+                            padding-left: 10px;
+                            VerticalLayout {
+                                alignment: center;
+                                Tag {
+                                    text: "AO VIVO";
+                                    background: Theme.live;
+                                }
+                            }
+                        }
+                        if root.is-vod: Text {
+                            text: Theme.fmt-time(root.seek-pressed ? root.seek-drag : root.fs.position) + " / " + Theme.fmt-time(root.fs.duration);
+                            color: white;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: (root.multi ? root.fs.info.name + "   " : "") + (root.fs.info.viewers > 0 ? "👁 " + Theme.fmt-viewers(root.fs.info.viewers) : "");
+                            color: #e0e0e0;
+                            font-size: 13px;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        if Backend.stream-count >= 3: TButton {
+                            ghost: true;
+                            icon-text: Backend.multi-layout == "focus" ? "⊞" : "◧";
+                            tip: Backend.multi-layout == "focus" ? "Layout em grade" : "Layout destaque (selecionada grande)";
+                            clicked => {
+                                Backend.set-multi-layout(Backend.multi-layout == "focus" ? "grid" : "focus");
+                            }
+                        }
+                        TButton {
+                            enabled: Backend.stream-count < Backend.max-streams;
+                            ghost: true;
+                            icon-text: "＋";
+                            text: root.multi ? "" : "Live";
+                            font-size: 15px;
+                            tip: self.enabled ? "Adicionar outra live (\{Backend.stream-count}/\{Backend.max-streams})" : "Máximo de \{Backend.max-streams} lives";
+                            clicked => {
+                                PlayerCtl.open-picker();
+                            }
+                        }
+                        if root.fs.qualities.length > 0: VerticalLayout {
+                            alignment: center;
+                            DropDown {
+                                width: root.multi ? 140px : 170px;
+                                model: root.fs.qualities;
+                                current-index: root.fs.quality;
+                                prefix: "⚙ ";
+                                open-up: true;
+                                normal-bg: #ffffff22;
+                                hover-bg: #ffffff44;
+                                border-normal: transparent;
+                                border-hover: transparent;
+                                text-color: white;
+                                selected(i) => {
+                                    Backend.set-quality(Backend.focus-index, i);
+                                }
+                            }
+                        }
+                        if !root.fullscreen: TButton {
+                            ghost: true;
+                            icon-text: "☰";
+                            tip: UiPrefs.sidebar-visible ? "Ocultar a barra lateral (Ctrl+B)" : "Mostrar a barra lateral (Ctrl+B)";
+                            clicked => {
+                                UiPrefs.set-sidebar-visible(!UiPrefs.sidebar-visible);
+                            }
+                        }
+                        TButton {
+                            ghost: true;
+                            icon-text: "💬";
+                            tip: Backend.chat-visible ? "Esconder o chat (C)" : "Mostrar o chat (C)";
+                            clicked => {
+                                PlayerCtl.toggle-chat();
+                            }
+                        }
+                        TButton {
+                            ghost: true;
+                            icon-text: root.fullscreen ? "⤡" : "⤢";
+                            font-size: 18px;
+                            tip: root.fullscreen ? "Sair da tela cheia (F / Esc)" : "Tela cheia (F)";
+                            clicked => {
+                                PlayerCtl.toggle-fullscreen();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if Backend.chat-visible && Backend.stream-count > 0: ChatPanel {
+            width: 340px;
+        }
+    }
+
+    property <bool> bar-hover;
+    property <bool> seek-pressed;
+    property <float> seek-drag;
+}

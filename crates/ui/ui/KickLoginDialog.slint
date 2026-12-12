@@ -1,0 +1,254 @@
+// Login na Kick (API oficial). Com o app embutido no build é só um botão; sem ele, o usuário cola Client ID + Secret
+import { Theme } from "Theme.slint";
+import { Backend, UiPrefs } from "backend.slint";
+import { Nav } from "state.slint";
+import { TButton } from "TButton.slint";
+import { Avatar } from "Avatar.slint";
+import { PlatformBadge } from "PlatformBadge.slint";
+import { Overlay, TField, Divider } from "widgets.slint";
+
+export component KickLoginDialog inherits Overlay {
+    card-width: 620px;
+
+    property <bool> embedded: UiPrefs.kick-embedded;
+    property <string> id-text;
+    property <string> secret-text;
+    property <bool> can-login: !Backend.kick-login-busy && (root.embedded || (root.id-text.character-count > 5
+        && (root.secret-text.character-count > 5 || (Backend.kick-has-app && root.id-text == Backend.kick-client-id))));
+
+    function close() {
+        if Backend.kick-login-busy {
+            Backend.kick-cancel-login();
+        }
+        Nav.dialog = "";
+        Nav.refocus();
+    }
+    function login() {
+        if root.embedded {
+            Backend.kick-login("", "");
+        } else {
+            Backend.kick-login(root.id-text, root.secret-text);
+        }
+    }
+    close-requested => {
+        root.close();
+    }
+    init => {
+        root.id-text = Backend.kick-client-id;
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        PlatformBadge {
+            platform: "kick";
+            size: 26px;
+            border: 0px;
+        }
+        Text {
+            text: Backend.kick-logged-in ? "Conta da Kick" : "Entrar com a Kick";
+            color: Theme.text;
+            font-size: 20px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+
+    // ---------- conectado
+    if Backend.kick-logged-in: HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            Avatar {
+                width: 44px;
+                height: 44px;
+                source: Backend.kick-user-avatar;
+                fallback: Backend.kick-user-name;
+                platform: "kick";
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: Backend.kick-user-name;
+                color: Theme.text;
+                font-size: 16px;
+                font-weight: 700;
+            }
+            Text {
+                wrap: word-wrap;
+                text: "Você já pode conversar nos chats da Kick. Os canais seguidos continuam pelos favoritos (☆): a API da Kick não informa quem você segue.";
+                color: Theme.text-dim;
+                font-size: 13px;
+            }
+        }
+    }
+
+    // ---------- passo a passo
+    if !Backend.kick-logged-in: Text {
+        wrap: word-wrap;
+        color: Theme.text-dim;
+        font-size: 13px;
+        line-height-factor: 1.3;
+        text: root.embedded
+            ? "Clique em “Entrar com a Kick”: o navegador abre o site da Kick, você faz login e autoriza, e o TeleSpec continua sozinho. Com a conta você conversa nos chats da Kick."
+            : "Para enviar mensagens, a Kick exige um app seu (é grátis). O login é feito no site da Kick; o Client Secret e os tokens ficam só neste PC (~/.config/palco, permissão 600).";
+    }
+    if !Backend.kick-logged-in && !root.embedded: StyledText {
+        default-color: Theme.text;
+        default-font-size: 13px;
+        link-color: Theme.kick;
+        link-clicked(l) => {
+            Backend.open-url(l);
+        }
+        text: @markdown("1. Ative a **verificação em duas etapas (2FA)** na sua conta da Kick\n2. Abra [kick.com/settings/developer](https://kick.com/settings/developer) e crie um app\n3. URL de redirecionamento: **\{Backend.kick-redirect-uri}**\n4. Permissões (scopes): **Ler usuário** (user:read) e **Escrever no chat** (chat:write)\n5. Copie o **Client ID** e o **Client Secret** para cá");
+    }
+    if !Backend.kick-logged-in && !root.embedded: TField {
+        text <=> root.id-text;
+        mono: true;
+        thick-border: true;
+        focus-color: Theme.kick;
+        placeholder: "Client ID";
+        escape => {
+            root.close();
+        }
+    }
+    if !Backend.kick-logged-in && !root.embedded: TField {
+        text <=> root.secret-text;
+        password: true;
+        mono: true;
+        thick-border: true;
+        focus-color: Theme.kick;
+        placeholder: Backend.kick-has-app ? "Client Secret (já salvo; preencha só para trocar)" : "Client Secret";
+        accepted => {
+            if root.can-login {
+                root.login();
+            }
+        }
+        escape => {
+            root.close();
+        }
+    }
+
+    // ---------- seguidos da Kick (sessão do navegador)
+    Divider { }
+    Text {
+        text: "Importar quem você segue";
+        color: Theme.text;
+        font-size: 16px;
+        font-weight: 700;
+    }
+    StyledText {
+        default-color: Theme.text-dim;
+        default-font-size: 13px;
+        text: @markdown("A API oficial não tem a lista de seguidos; o site da Kick usa a sessão do navegador. **Mais fácil:** entre no **kick.com** no seu navegador e clique em *Importar do Navegador* — o TeleSpec lê a sessão sozinho. **Ou**, à mão: abra **kick.com** logado → **F12** → aba **Rede** → recarregue a página → clique na requisição **session** (de **web.kick.com**) → em **Cabeçalhos da requisição**, na linha **Cookie**, copie **só o valor** (sem o \"Cookie:\"). Fica só neste PC e só é enviado para kick.com; se você sair da conta no navegador, ele deixa de valer.");
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        TButton {
+            primary: true;
+            text: "Importar do Navegador";
+            clicked => {
+                Backend.import-browser-sessions();
+            }
+        }
+        TButton {
+            ghost: true;
+            text: "Abrir o kick.com";
+            clicked => {
+                Backend.login-on-site("kick");
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        if Backend.kick-web-active: TButton {
+            ghost: true;
+            text: "Remover";
+            clicked => {
+                Backend.clear-kick-web-token();
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        web-field := TField {
+            horizontal-stretch: 1;
+            password: true;
+            mono: true;
+            thick-border: true;
+            focus-color: Theme.kick;
+            placeholder: Backend.kick-web-active ? "Sessão salva (ou cole o Cookie à mão para trocar)" : "À mão: cole o valor da linha Cookie (requisição session)";
+            accepted(t) => {
+                Backend.set-kick-web-token(t);
+                self.text = "";
+            }
+            escape => {
+                root.close();
+            }
+        }
+        TButton {
+            text: "Importar";
+            enabled: web-field.text.character-count > 10;
+            clicked => {
+                Backend.set-kick-web-token(web-field.text);
+                web-field.text = "";
+            }
+        }
+    }
+    if Backend.kick-web-status != "": Text {
+        wrap: word-wrap;
+        text: Backend.kick-web-status;
+        color: Backend.kick-web-status.starts-with("Ativo") ? Theme.ok
+            : Backend.kick-web-status == "Verificando…" || Backend.kick-web-status.starts-with("Removido") ? Theme.text-dim : Theme.error;
+        font-size: 13px;
+    }
+    if Backend.kick-login-status != "": Text {
+        wrap: word-wrap;
+        text: Backend.kick-login-status;
+        color: Backend.kick-logged-in ? Theme.ok : Backend.kick-login-busy ? Theme.text-dim : Theme.error;
+        font-size: 13px;
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        if Backend.kick-logged-in: TButton {
+            ghost: true;
+            text: "Sair da conta da Kick";
+            clicked => {
+                Backend.kick-logout();
+            }
+        }
+        if !Backend.kick-logged-in && Backend.kick-has-app && !Backend.kick-login-busy && !root.embedded: TButton {
+            ghost: true;
+            text: "Esquecer app";
+            clicked => {
+                Backend.kick-forget-app();
+                root.id-text = "";
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        if Backend.kick-login-busy: TButton {
+            text: "Cancelar";
+            clicked => {
+                Backend.kick-cancel-login();
+            }
+        }
+        if !Backend.kick-login-busy: TButton {
+            text: "Fechar";
+            clicked => {
+                root.close();
+            }
+        }
+        if !Backend.kick-logged-in: TButton {
+            primary: true;
+            enabled: root.can-login;
+            text: Backend.kick-login-busy ? "Aguardando o navegador…" : "Entrar com a Kick";
+            clicked => {
+                root.login();
+            }
+        }
+    }
+}

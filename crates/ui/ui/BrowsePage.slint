@@ -1,0 +1,635 @@
+// Páginas de navegação: lives (Seguindo / Em alta), categorias, busca, Início/Histórico do
+// YouTube e a página de um canal do YouTube.
+import { Theme } from "Theme.slint";
+import { Item, Backend, UiPrefs } from "backend.slint";
+import { Nav } from "state.slint";
+import { TButton } from "TButton.slint";
+import { Avatar } from "Avatar.slint";
+import { PlatformBadge } from "PlatformBadge.slint";
+import { StreamCard } from "StreamCard.slint";
+import { VideoCard } from "VideoCard.slint";
+import { CategoryCard } from "CategoryCard.slint";
+import { ChannelRow } from "ChannelRow.slint";
+import { Busy, DropDown, Pill } from "widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+
+// ações comuns dos cartões (play / abrir junto / página do canal)
+global Act {
+    // pode "abrir junto" (multistream): já tem live aberta, cabe mais uma e esta não está aberta
+    public pure function can-add(info: Item) -> bool {
+        Backend.stream-count > 0 && Backend.stream-count < Backend.max-streams && !info.is-open
+    }
+    public function play(info: Item) {
+        Backend.play(info);
+        Nav.page = "player";
+    }
+    public function add(info: Item) {
+        Backend.add-stream(info);
+        Nav.page = "player";
+    }
+    public function open-channel(info: Item) {
+        Backend.open-yt-channel(info);
+    }
+}
+
+// rolou perto do fim (faltam 600 px): hora de carregar mais
+component Scroller inherits ScrollView {
+    callback near-end();
+    content-width: self.visible-width;
+    changed content-y => {
+        if self.content-height > 0 && -self.content-y + self.visible-height > self.content-height - 600px {
+            self.near-end();
+        }
+    }
+}
+
+// rodapé com o "carregando mais" das páginas com rolagem infinita
+component MoreFooter inherits Rectangle {
+    in property <bool> has-more;
+    in property <bool> loading-more;
+    height: root.has-more ? 70px : 20px;
+    if root.loading-more: Busy {
+        width: 36px;
+        height: 36px;
+    }
+}
+
+// ---------- grade de lives
+component StreamGrid inherits Rectangle {
+    sv := Scroller {
+        property <int> cols: max(1, Math.floor(self.visible-width / 330px));
+        property <length> cell-w: Math.floor(self.visible-width / self.cols / 1px) * 1px;
+        property <length> cell-h: (self.cell-w - 20px) * 9 / 16 + 96px;
+        content-height: Math.ceil(Backend.browse.length / self.cols) * self.cell-h;
+        for it[i] in Backend.browse: StreamCard {
+            x: Math.mod(i, sv.cols) * sv.cell-w;
+            y: Math.floor(i / sv.cols) * sv.cell-h;
+            width: sv.cell-w - 20px;
+            height: sv.cell-h - 16px;
+            info: it;
+            can-add: Act.can-add(it);
+            clicked => {
+                Act.play(it);
+            }
+            add-clicked => {
+                Act.add(it);
+            }
+            game-clicked => {
+                Backend.open-category(it);
+            }
+        }
+    }
+    if Backend.browse.length == 0 && !Backend.loading && Backend.error == "": Text {
+        text: Backend.browse-kind == "followed"
+            ? (Backend.platform == "kick"
+                ? (Backend.favorite-count > 0 ? "Nenhum favorito da Kick está ao vivo agora." : "Favorite canais da Kick (☆) para vê-los aqui.")
+                : Backend.platform == "youtube"
+                ? (Backend.yt-account ? "Nenhum canal em que você é inscrito está ao vivo agora." : "Conecte o YouTube para ver suas inscrições ao vivo.")
+                : (Backend.logged-in ? "Nenhum canal que você segue está ao vivo agora." : "Entre com a Twitch para ver quem você segue."))
+            : "Nada por aqui.";
+        color: Theme.text-faint;
+        font-size: 16px;
+    }
+}
+
+// ---------- grade de categorias
+component CatGrid inherits Rectangle {
+    sv := Scroller {
+        property <int> cols: max(2, Math.floor(self.visible-width / 175px));
+        property <length> cell-w: Math.floor(self.visible-width / self.cols / 1px) * 1px;
+        property <length> cell-h: (self.cell-w - 18px) * 4 / 3 + 44px;
+        content-height: Math.ceil(Backend.browse.length / self.cols) * self.cell-h;
+        for it[i] in Backend.browse: CategoryCard {
+            x: Math.mod(i, sv.cols) * sv.cell-w;
+            y: Math.floor(i / sv.cols) * sv.cell-h;
+            width: sv.cell-w - 18px;
+            height: sv.cell-h - 10px;
+            info: it;
+            clicked => {
+                Backend.load-top-streams(it.id, it.name);
+            }
+        }
+    }
+}
+
+// título de seção (Categorias, Canais, Vídeos, Shorts…)
+component SectionTitle inherits Text {
+    color: Theme.text;
+    font-size: 18px;
+    font-weight: 700;
+}
+
+// ---------- resultado de busca: categorias em linha + canais em lista + vídeos
+component SearchView inherits Rectangle {
+    sv := Scroller {
+        content-height: col.preferred-height + 20px;
+        col := VerticalLayout {
+            width: sv.visible-width - 14px;
+            spacing: 12px;
+            alignment: start;
+            if Backend.search-categories.length > 0: SectionTitle {
+                text: "Categorias";
+            }
+            if Backend.search-categories.length > 0: FlexboxLayout {
+                spacing: 16px;
+                for it in Backend.search-categories: CategoryCard {
+                    width: 130px;
+                    height: 130px * 4 / 3 + 34px;
+                    info: it;
+                    clicked => {
+                        Backend.load-top-streams(it.id, it.name);
+                    }
+                }
+            }
+            if Backend.search-channels.length > 0: SectionTitle {
+                text: "Canais";
+            }
+            if Backend.search-channels.length > 0: VerticalLayout {
+                spacing: 12px;
+                for it in Backend.search-channels: HorizontalLayout {
+                    alignment: start;
+                    ChannelRow {
+                        width: min(col.width, 640px);
+                        info: it;
+                        can-add: Act.can-add(it);
+                        // YouTube: canal fora do ar abre a página dele (vídeos e shorts)
+                        clicked => {
+                            if it.platform == "youtube" && !it.live {
+                                Act.open-channel(it);
+                            } else {
+                                Act.play(it);
+                            }
+                        }
+                        add-clicked => {
+                            Act.add(it);
+                        }
+                        channel-clicked => {
+                            Act.open-channel(it);
+                        }
+                    }
+                }
+            }
+            if Backend.search-videos.length > 0: SectionTitle {
+                text: "Vídeos";
+            }
+            if Backend.search-videos.length > 0: FlexboxLayout {
+                spacing: 18px;
+                for it in Backend.search-videos: VideoCard {
+                    width: 300px;
+                    height: it.short ? 300px * 16 / 9 + 70px : 300px * 9 / 16 + 86px;
+                    info: it;
+                    show-channel: true;
+                    can-add: Act.can-add(it);
+                    clicked => {
+                        Act.play(it);
+                    }
+                    add-clicked => {
+                        Act.add(it);
+                    }
+                    channel-clicked => {
+                        Act.open-channel(it);
+                    }
+                }
+            }
+            if Backend.browse.length == 0 && !Backend.loading: Text {
+                text: "Nenhum resultado.";
+                color: Theme.text-faint;
+                font-size: 16px;
+            }
+        }
+    }
+}
+
+// fileira horizontal de shorts com os botões ‹ ›
+component ShortsRow inherits VerticalLayout {
+    spacing: 10px;
+    padding-bottom: 22px;
+    property <length> card-w: 180px;
+    HorizontalLayout {
+        SectionTitle {
+            horizontal-stretch: 1;
+            text: "Shorts";
+            vertical-alignment: center;
+        }
+        TButton {
+            ghost: true;
+            icon-text: "‹";
+            font-size: 18px;
+            width: 34px;
+            height: 30px;
+            enabled: row.content-x < 0;
+            tip: "Shorts anteriores";
+            clicked => {
+                row.page(-1);
+            }
+        }
+        TButton {
+            ghost: true;
+            icon-text: "›";
+            font-size: 18px;
+            width: 34px;
+            height: 30px;
+            enabled: row.content-x > row.width - row.content-width + 1px;
+            tip: "Mais shorts";
+            clicked => {
+                row.page(1);
+            }
+        }
+    }
+    row := Flickable {
+        height: root.card-w * 16 / 9 + 64px;
+        content-width: max(self.width, Backend.yt-feed-shorts.length * (root.card-w + 14px) - 14px);
+        content-height: self.height;
+        interactive: true;
+        // os botões ‹ › passam uma "página" (a largura visível)
+        function page(dir: int) {
+            self.content-x = -Math.clamp(-self.content-x + dir * (self.width - root.card-w), 0px, self.content-width - self.width);
+        }
+        animate content-x { duration: 250ms; easing: ease-out; }
+        // perto do fim da fileira: busca a próxima página (vem junto com os vídeos)
+        changed content-x => {
+            if self.content-x < 0 && Backend.yt-feed-has-more && -self.content-x + self.width > self.content-width - 400px {
+                Backend.yt-feed-load-more();
+            }
+        }
+        for it[i] in Backend.yt-feed-shorts: VideoCard {
+            x: i * (root.card-w + 14px);
+            y: 0;
+            width: root.card-w;
+            height: row.height;
+            info: it;
+            can-add: Act.can-add(it);
+            clicked => {
+                Act.play(it);
+            }
+            add-clicked => {
+                Act.add(it);
+            }
+        }
+    }
+}
+
+// ---------- Início / Histórico da conta do YouTube: grade de vídeos com rolagem infinita
+component FeedView inherits Rectangle {
+    sv := Scroller {
+        property <int> cols: max(1, Math.floor((self.visible-width - 14px) / 320px));
+        property <length> cell-w: Math.floor((self.visible-width - 14px) / self.cols / 1px) * 1px;
+        property <length> cell-h: (self.cell-w - 20px) * 9 / 16 + 104px;
+        content-height: col.preferred-height;
+        near-end => {
+            if Backend.yt-feed-has-more {
+                Backend.yt-feed-load-more();
+            }
+        }
+        col := VerticalLayout {
+            width: sv.visible-width - 14px;
+            alignment: start;
+            // fileira de shorts no topo (verticais não cabem na grade de vídeos)
+            if Backend.yt-feed-shorts.length > 0: ShortsRow { }
+            Rectangle {
+                height: Math.ceil(Backend.browse.length / sv.cols) * sv.cell-h;
+                for it[i] in Backend.browse: VideoCard {
+                    x: Math.mod(i, sv.cols) * sv.cell-w;
+                    y: Math.floor(i / sv.cols) * sv.cell-h;
+                    width: sv.cell-w - 20px;
+                    height: sv.cell-h - 14px;
+                    info: it;
+                    show-channel: true;
+                    can-add: Act.can-add(it);
+                    clicked => {
+                        Act.play(it);
+                    }
+                    add-clicked => {
+                        Act.add(it);
+                    }
+                    channel-clicked => {
+                        Act.open-channel(it);
+                    }
+                }
+            }
+            MoreFooter {
+                has-more: Backend.yt-feed-has-more;
+                loading-more: Backend.yt-feed-loading-more;
+            }
+        }
+    }
+    if Backend.browse.length == 0 && !Backend.loading && Backend.error == "": Text {
+        text: Backend.browse-kind == "ythistory" ? "O histórico desta conta está vazio." : "O YouTube não recomendou nada ainda.";
+        color: Theme.text-faint;
+        font-size: 16px;
+    }
+}
+
+// aba da página do canal (Vídeos | Shorts | Lives)
+component ChannelTab inherits Rectangle {
+    in property <string> key;
+    property <bool> sel: Backend.yt-channel-tab == root.key;
+    width: t.preferred-width + 28px;
+    height: 34px;
+    border-radius: 17px;
+    background: root.sel ? Theme.text : ta.has-hover ? Theme.surface3 : Theme.surface2;
+    t := Text {
+        text: root.key == "shorts" ? "Shorts" : root.key == "streams" ? "Lives" : "Vídeos";
+        color: root.sel ? Theme.bg : Theme.text;
+        font-size: 14px;
+        font-weight: 700;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if !root.sel {
+                Backend.set-yt-channel-tab(root.key);
+            }
+        }
+    }
+}
+
+// ---------- página de um canal do YouTube: cabeçalho, lives no ar, abas Vídeos | Shorts | Lives
+component ChannelView inherits Rectangle {
+    property <Item> ch: Backend.yt-channel;
+    property <bool> subbed: root.ch.account-follow;
+    property <bool> fav: root.ch.favorite;
+    property <bool> shorts: Backend.yt-channel-tab == "shorts";
+    property <string> handle-stats: root.ch.handle != "" && root.ch.stats != "" ? root.ch.handle + "  •  " + root.ch.stats : root.ch.handle + root.ch.stats;
+
+    sv := Scroller {
+        property <length> avail: self.visible-width - 14px;
+        property <int> cols: max(root.shorts ? 2 : 1, Math.floor(self.avail / (root.shorts ? 190px : 320px)));
+        property <length> cell-w: Math.floor(self.avail / self.cols / 1px) * 1px;
+        property <length> cell-h: root.shorts ? (self.cell-w - 16px) * 16 / 9 + 82px : (self.cell-w - 20px) * 9 / 16 + 84px;
+        content-height: col.preferred-height;
+        // rolou perto do fim: carrega a próxima página da aba
+        near-end => {
+            if Backend.yt-channel-has-more {
+                Backend.yt-channel-load-more();
+            }
+        }
+        col := VerticalLayout {
+            width: sv.avail;
+            spacing: 14px;
+            alignment: start;
+
+            if root.ch.banner.width > 0: Rectangle {
+                height: min(150px, sv.avail / 6.2);
+                border-radius: Theme.radius;
+                clip: true;
+                background: Theme.surface2;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.ch.banner;
+                    image-fit: cover;
+                }
+            }
+            HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: center;
+                    Avatar {
+                        width: 76px;
+                        height: 76px;
+                        source: root.ch.avatar;
+                        fallback: root.ch.name;
+                        live: Backend.yt-channel-live.length > 0;
+                        platform: "youtube";
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 3px;
+                    Text {
+                        text: root.handle-stats;
+                        color: Theme.text-dim;
+                        font-size: 14px;
+                        overflow: elide;
+                    }
+                    if root.ch.description != "": Text {
+                        text: root.ch.description.replace-all("\n", "  ");
+                        color: Theme.text-faint;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        max-height: 36px;
+                    }
+                }
+                // inscrever-se (com conta) ou favoritar (sem conta)
+                if root.ch.login != "": VerticalLayout {
+                    alignment: center;
+                    Pill {
+                        height: 36px;
+                        pad: 28px;
+                        font-size: 13px;
+                        busy: root.ch.yt-pending;
+                        text: root.ch.yt-pending ? "Aguarde…"
+                            : Backend.yt-account ? (root.subbed ? (self.hovered ? "Cancelar inscrição" : "Inscrito ✓") : "Inscrever-se")
+                            : (root.fav ? "★ Favorito" : "☆ Favoritar");
+                        text-color: Backend.yt-account && !root.subbed ? #0f0f0f : (root.fav && !Backend.yt-account ? Theme.star : Theme.text);
+                        background: Backend.yt-account ? (root.subbed ? (self.hovered ? #3a3a42 : Theme.surface3) : (self.hovered ? #ffffff : #f1f1f1))
+                            : (self.hovered ? Theme.surface3 : Theme.surface2);
+                        border-width: Backend.yt-account ? 0px : 1px;
+                        border-color: Theme.border;
+                        clicked => {
+                            if Backend.yt-account {
+                                Backend.yt-toggle-subscribe(root.ch);
+                            } else {
+                                Backend.toggle-favorite(root.ch);
+                            }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    TButton {
+                        ghost: true;
+                        text: "YouTube ↗";
+                        tip: "Abrir o canal no navegador";
+                        clicked => {
+                            Backend.open-url("https://www.youtube.com/channel/" + root.ch.login);
+                        }
+                    }
+                }
+            }
+
+            // no ar agora
+            if Backend.yt-channel-live.length > 0: SectionTitle {
+                text: "Ao vivo agora";
+            }
+            if Backend.yt-channel-live.length > 0: FlexboxLayout {
+                spacing: 18px;
+                for it in Backend.yt-channel-live: StreamCard {
+                    width: 340px;
+                    height: 340px * 9 / 16 + 80px;
+                    info: it;
+                    can-add: Act.can-add(it);
+                    clicked => {
+                        Act.play(it);
+                    }
+                    add-clicked => {
+                        Act.add(it);
+                    }
+                }
+            }
+
+            // abas
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for k in Backend.yt-channel-tabs: ChannelTab {
+                    key: k;
+                }
+            }
+            if Backend.browse.length == 0 && !Backend.loading && Backend.error == "": Text {
+                text: Backend.yt-channel-tab == "shorts" ? "Este canal não tem shorts." : Backend.yt-channel-tab == "streams" ? "Este canal não tem lives gravadas." : "Este canal não tem vídeos.";
+                color: Theme.text-faint;
+                font-size: 16px;
+                height: 60px;
+                vertical-alignment: bottom;
+            }
+
+            Rectangle {
+                height: Math.ceil(Backend.browse.length / sv.cols) * sv.cell-h;
+                for it[i] in Backend.browse: VideoCard {
+                    x: Math.mod(i, sv.cols) * sv.cell-w;
+                    y: Math.floor(i / sv.cols) * sv.cell-h;
+                    width: sv.cell-w - (root.shorts ? 16px : 20px);
+                    height: sv.cell-h - 14px;
+                    info: it;
+                    can-add: Act.can-add(it);
+                    clicked => {
+                        Act.play(it);
+                    }
+                    add-clicked => {
+                        Act.add(it);
+                    }
+                }
+            }
+            MoreFooter {
+                has-more: Backend.yt-channel-has-more;
+                loading-more: Backend.yt-channel-loading-more;
+            }
+        }
+    }
+}
+
+export component BrowsePage inherits Rectangle {
+    background: Theme.bg;
+
+    // rótulo amigável (idioma + país quando ajuda) → código ISO 639-1 que as plataformas filtram
+    property <[string]> lang-labels: [
+        "🌐 Todos os idiomas", "Português (Brasil)", "Inglês (EUA/Reino Unido)", "Espanhol", "Francês", "Alemão",
+        "Italiano", "Russo", "Turco", "Árabe", "Polonês", "Holandês", "Japonês", "Coreano", "Chinês"
+    ];
+    property <[string]> lang-codes: ["", "pt", "en", "es", "fr", "de", "it", "ru", "tr", "ar", "pl", "nl", "ja", "ko", "zh"];
+    pure function lang-index(code: string) -> int {
+        code == "pt" ? 1 : code == "en" ? 2 : code == "es" ? 3 : code == "fr" ? 4 : code == "de" ? 5 : code == "it" ? 6
+            : code == "ru" ? 7 : code == "tr" ? 8 : code == "ar" ? 9 : code == "pl" ? 10 : code == "nl" ? 11
+            : code == "ja" ? 12 : code == "ko" ? 13 : code == "zh" ? 14 : 0
+    }
+    property <string> kind: Backend.browse-kind;
+    property <bool> feed: root.kind == "ythome" || root.kind == "ythistory";
+
+    VerticalLayout {
+        padding: 28px;
+        padding-bottom: 0px;
+        spacing: 18px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            if !UiPrefs.sidebar-visible: TButton {
+                ghost: true;
+                icon-text: "☰";
+                font-size: 18px;
+                tip: "Mostrar a barra lateral (Ctrl+B)";
+                clicked => {
+                    UiPrefs.set-sidebar-visible(true);
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: Backend.browse-title;
+                color: Theme.text;
+                font-size: 28px;
+                font-weight: 700;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    border-radius: 6px;
+                    background: Theme.surface2;
+                    border-width: 1px;
+                    border-color: Theme.platform-color(Backend.platform);
+                    height: 28px;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            PlatformBadge {
+                                platform: Backend.platform;
+                                size: 14px;
+                                border: 0px;
+                            }
+                        }
+                        Text {
+                            text: Theme.platform-name(Backend.platform);
+                            color: Theme.text;
+                            font-size: 13px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            if root.kind == "streams": VerticalLayout {
+                alignment: center;
+                DropDown {
+                    width: 190px;
+                    model: root.lang-labels;
+                    current-index: root.lang-index(Backend.browse-language);
+                    tip: Backend.platform == "youtube" ? "No YouTube muda a região (o YouTube não filtra lives por idioma)" : "Filtra as lives pelo idioma do canal (como nas plataformas)";
+                    selected(i) => {
+                        Backend.set-browse-language(root.lang-codes[i]);
+                    }
+                }
+            }
+            if root.kind == "followed" || root.kind == "streams" || root.feed: VerticalLayout {
+                alignment: center;
+                TButton {
+                    icon-text: "⟳";
+                    text: "Atualizar";
+                    clicked => {
+                        if root.feed {
+                            Backend.load-yt-feed(root.kind == "ythome" ? "home" : "history");
+                        } else if root.kind == "followed" {
+                            Backend.refresh-followed();
+                        } else {
+                            Backend.load-top-streams(Backend.browse-game-id, Backend.browse-game-name);
+                        }
+                    }
+                }
+            }
+        }
+
+        if Backend.error != "": Text {
+            text: Backend.error;
+            color: Theme.error;
+            wrap: word-wrap;
+            font-size: 14px;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            if root.kind == "categories": CatGrid { }
+            if root.kind == "search": SearchView { }
+            if root.kind == "ytchannel": ChannelView { }
+            if root.feed: FeedView { }
+            if root.kind != "categories" && root.kind != "search" && root.kind != "ytchannel" && !root.feed: StreamGrid { }
+        }
+    }
+
+    if Backend.loading: Busy { }
+}

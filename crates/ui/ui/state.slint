@@ -1,0 +1,28 @@
+// Estado só da interface (o que no Palco ficava em propriedades do Main.qml/PlayerPage.qml).
+// O Rust pode ler/escrever (ex.: voltar para a navegação quando fecha a última live).
+
+export global Nav {
+    // página: "browse" | "player"
+    in-out property <string> page: "browse";
+    // diálogo aberto: "" | "kick" | "youtube" | "webtoken" | "picker"
+    in-out property <string> dialog;
+    // muda a cada pedido para devolver o foco do teclado aos atalhos (ver AppWindow)
+    in-out property <int> focus-tick;
+    // controles do player visíveis (somem 2,8 s depois de parar o mouse)
+    in-out property <bool> controls-shown: true;
+    // janela em tela cheia (ligada ao Window.full-screen)
+    in-out property <bool> fullscreen;
+    // muda a cada movimento do mouse/tecla no player: mostra os controles e reinicia o tempo para sumirem
+    in-out property <int> activity-tick;
+
+    // mostra os controles do player (somem de novo depois de 2,8 s parado)
+    public function show-controls() {
+        self.controls-shown = true;
+        self.activity-tick += 1;
+    }
+
+    // devolve o foco do teclado para os atalhos (depois de Enter num campo, clique no vídeo…)
+    public function refocus() {
+        self.focus-tick += 1;
+    }
+}

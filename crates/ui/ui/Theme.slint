@@ -1,0 +1,67 @@
+// Cores, medidas e formatação comuns (porte do Theme.qml).
+
+export global Theme {
+    out property <color> bg: #0e0e10;
+    out property <color> surface: #18181b;
+    out property <color> surface2: #1f1f23;
+    out property <color> surface3: #26262c;
+    out property <color> border: #2f2f35;
+    out property <color> text: #efeff1;
+    out property <color> text-dim: #adadb8;
+    out property <color> text-faint: #7a7a85;
+    out property <color> accent: #9146ff;
+    out property <color> accent-hover: #a970ff;
+    out property <color> live: #eb0400;
+    out property <color> ok: #00c48c;
+    out property <length> radius: 8px;
+    out property <color> twitch: #9146ff;
+    out property <color> kick: #53fc18;
+    out property <color> youtube: #ff0033;
+    // carregando / vídeo travado / live terminou: cor neutra, de nenhuma plataforma
+    out property <color> loading: #ff9a1f;
+    // vermelho dos erros
+    out property <color> error: #ff8080;
+    // amarelo da estrela de favorito
+    out property <color> star: #ffd24a;
+
+    // cor da plataforma (roxo Twitch, verde Kick, vermelho YouTube)
+    public pure function platform-color(p: string) -> color {
+        p == "kick" ? self.kick : p == "youtube" ? self.youtube : self.twitch
+    }
+
+    // nome visível da plataforma
+    public pure function platform-name(p: string) -> string {
+        p == "kick" ? "Kick" : p == "youtube" ? "YouTube" : "Twitch"
+    }
+
+    // na Twitch e na Kick "seguir"; no YouTube "inscrever-se"
+    public pure function followed-label(p: string) -> string {
+        p == "youtube" ? "Inscrições" : p == "kick" ? "Favoritos" : "Seguindo"
+    }
+
+    // 1234 -> "1,2 mil"; 25000 -> "25 mil"; 1500000 -> "1,5 mi"
+    public pure function fmt-viewers(n: int) -> string {
+        if n >= 1000000 {
+            return "\{Math.floor(Math.round(n / 100000) / 10)},\{Math.mod(Math.round(n / 100000), 10)} mi";
+        }
+        if n >= 10000 {
+            return "\{Math.round(n / 1000)} mil";
+        }
+        if n >= 1000 {
+            return "\{Math.floor(Math.round(n / 100) / 10)},\{Math.mod(Math.round(n / 100), 10)} mil";
+        }
+        "\{n}"
+    }
+
+    // 125 -> "2:05"; 3725 -> "1:02:05"
+    public pure function fmt-time(secs: float) -> string {
+        if secs <= 0 {
+            return "0:00";
+        }
+        let t = Math.floor(secs);
+        let h = Math.floor(t / 3600);
+        let m = Math.floor(Math.mod(t, 3600) / 60);
+        let s = Math.mod(t, 60);
+        (h > 0 ? "\{h}:" + (m < 10 ? "0" : "") : "") + "\{m}:" + (s < 10 ? "0" : "") + "\{s}"
+    }
+}

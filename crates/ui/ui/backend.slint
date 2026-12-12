@@ -1,0 +1,475 @@
+// CONTRATO entre a interface (Slint) e o app (Rust): espelha o Backend, o StreamSlot, o UiPrefs,
+// o Updater e o MpvItem do Palco. O Rust é a fonte da verdade: a interface só LÊ as propriedades
+// e pede as mudanças pelos callbacks (o Rust grava e atualiza a propriedade).
+// O que cada callback deve fazer está em crates/ui/CONTRATO.md.
+
+// Canal, live, vídeo, short ou categoria (os dicts "info" do Palco; telespec_core::Item).
+// As imagens já chegam baixadas pelo Rust (vazias até carregar).
+export struct Item {
+    // "twitch" | "kick" | "youtube"
+    platform: string,
+    // "channel" | "stream" | "category" | "video" (busca e páginas do YouTube)
+    kind: string,
+    // login/slug do canal (YouTube: id do canal UC…)
+    login: string,
+    // nome visível do canal (ou da categoria)
+    name: string,
+    // id do usuário na plataforma
+    user-id: string,
+    // título da live/vídeo
+    title: string,
+    // categoria/jogo da live
+    game: string,
+    // id da categoria/jogo
+    game-id: string,
+    // espectadores (-1 = desconhecido: mostra "ao vivo")
+    viewers: int,
+    // miniatura da live/vídeo
+    thumb: image,
+    // foto do canal
+    avatar: image,
+    // está ao vivo
+    live: bool,
+    // id da categoria
+    id: string,
+    // capa da categoria (3:4)
+    art: image,
+    // YouTube: id do vídeo
+    video-id: string,
+    // YouTube: vídeo gravado (tem barra de tempo)
+    vod: bool,
+    // YouTube: short (miniatura em pé)
+    short: bool,
+    // YouTube: live agendada
+    upcoming: bool,
+    // duração do vídeo já formatada ("12:34")
+    duration: string,
+    // linha de detalhes do vídeo ("1,2 mil visualizações • há 2 dias")
+    meta: string,
+    // idioma do canal (ISO 639-1)
+    language: string,
+    // vaga do player: mensagem de status ("Conectando…", "a live terminou", …; "" = tocando)
+    status: string,
+    // YouTube: "gostei" já formatado ("12 mil")
+    likes: string,
+    // YouTube: avaliação do usuário: "like" | "dislike" | ""
+    rating: string,
+    // YouTube: avaliação sendo enviada
+    rating-busy: bool,
+    // página do canal do YouTube: capa larga
+    banner: image,
+    // página do canal do YouTube: @handle
+    handle: string,
+    // página do canal do YouTube: "1,2 mi de inscritos • 300 vídeos"
+    stats: string,
+    // página do canal do YouTube: descrição
+    description: string,
+    // DERIVADO pelo Rust: a chave deste canal/vídeo já está aberta numa vaga (Theme.slotKey ∈ openKeys)
+    is-open: bool,
+    // DERIVADO pelo Rust: favorito no PC OU seguido pela conta (favoriteKeys/accountFollowKeys)
+    favorite: bool,
+    // DERIVADO pelo Rust: seguido pela conta (Twitch) ou inscrito (YouTube); na Kick sempre false
+    account-follow: bool,
+    // DERIVADO pelo Rust: inscrição do YouTube em andamento (ytPendingKeys)
+    yt-pending: bool,
+}
+
+// Uma vaga da multistream (StreamSlot do Palco + estado do player mpv daquela vaga).
+export struct SlotData {
+    // índice fixo da vaga (0–3)
+    index: int,
+    // já tocou alguma vez (o player existe)
+    used: bool,
+    // tem um canal aberto agora
+    active: bool,
+    // DERIVADO pelo Rust: posição na tela (0 = primeira; -1 = não aparece). No layout "focus" com 3+ lives a selecionada é a 0
+    pos: int,
+    // canal/vídeo aberto (com status/likes/rating)
+    info: Item,
+    // rótulos das qualidades ("1080p60", "Auto"…)
+    qualities: [string],
+    // índice da qualidade escolhida
+    quality: int,
+    // endereço que o mpv está tocando
+    url: string,
+    // anúncio da Twitch sendo pulado
+    ad-active: bool,
+    // como o anúncio está sendo pulado (texto curto)
+    ad-mode: string,
+    // DERIVADO pelo Rust (a cada 0,5 s): segundos que faltam do anúncio (0 = desconhecido)
+    ad-seconds-left: int,
+    // chat desta vaga conectado (ponto verde)
+    chat-connected: bool,
+    // dá para enviar mensagens no chat desta vaga
+    chat-can-send: bool,
+    // mpv: pausado
+    paused: bool,
+    // mpv: sem som (só a vaga selecionada tem som)
+    muted: bool,
+    // mpv: volume 0–100
+    volume: int,
+    // mpv: carregando/travado
+    buffering: bool,
+    // mpv: parado (nada carregado)
+    idle: bool,
+    // mpv: posição em segundos (vídeos gravados)
+    position: float,
+    // mpv: duração em segundos (vídeos gravados)
+    duration: float,
+    // quadro do vídeo: textura OpenGL que o Rust desenha com o mpv
+    video-frame: image,
+    // decodificação em uso ("vaapi", "no"…)
+    hwdec: string,
+}
+
+// Pedaço de uma mensagem do chat: palavra ou emote (o FlexboxLayout quebra a linha).
+export struct ChatPart {
+    // true = emote (usa img/w/h)
+    emote: bool,
+    // palavra; no emote, o nome dele
+    text: string,
+    // imagem do emote (GIF/WebP animam sozinhos)
+    img: image,
+    // largura de exibição em px (0 = proporcional à altura)
+    w: int,
+    // altura de exibição em px (0 = 28)
+    h: int,
+    // a palavra é um link (clique abre no navegador)
+    link: bool,
+}
+
+// Uma mensagem do chat.
+export struct ChatLine {
+    // nome do autor ("" em avisos)
+    name: string,
+    // cor do nome (já legível no fundo escuro)
+    color: color,
+    // texto puro (mensagem apagada ou aviso, quando não há partes)
+    text: string,
+    // aviso do sistema (itálico apagado)
+    system: bool,
+    // /me (itálico)
+    italic: bool,
+    // resposta a outra mensagem (↪)
+    reply: bool,
+    // palavras e emotes
+    parts: [ChatPart],
+    // insígnias do autor
+    badges: [image],
+}
+
+// Canal de uma conta Google (escolha de "Mudar de conta" do YouTube).
+export struct YtChannelChoice {
+    // nome do canal
+    name: string,
+    // @handle
+    handle: string,
+    // foto
+    avatar: image,
+    // é o canal em uso
+    selected: bool,
+    // a conta tem canal (senão "sem canal", desabilitado)
+    has-channel: bool,
+    // índice da conta Google no navegador
+    authuser: int,
+    // id da página (canal de marca)
+    page-id: string,
+}
+
+// Conta Google logada no navegador e seus canais.
+export struct YtAccount {
+    // nome da conta
+    name: string,
+    // e-mail
+    email: string,
+    // canais da conta
+    channels: [YtChannelChoice],
+}
+
+export global Backend {
+    // ---------- estado geral
+    // terminou de carregar a configuração (a tela de login espera)
+    in property <bool> ready;
+    // plataforma das páginas de navegação e da busca: "twitch" | "kick" | "youtube"
+    in property <string> platform: "twitch";
+    // erro da página de navegação ("" = nenhum)
+    in property <string> error;
+    // página de navegação carregando
+    in property <bool> loading;
+
+    // ---------- Twitch
+    // conta da Twitch conectada
+    in property <bool> logged-in;
+    // nome da conta da Twitch
+    in property <string> user-name;
+    // foto da conta da Twitch
+    in property <image> user-avatar;
+    // código do login por dispositivo
+    in property <string> login-code;
+    // endereço do login (para "Abrir de novo")
+    in property <string> login-url;
+    // aguardando o login no navegador
+    in property <bool> login-busy;
+    // login web (anti-anúncio): usuário do auth-token ("" = sem)
+    in property <string> web-token-user;
+    // login web: mensagem de status
+    in property <string> web-token-status;
+    // login web: verificando o token
+    in property <bool> web-token-busy;
+
+    // ---------- Kick
+    // tem app (Client ID/Secret) salvo
+    in property <bool> kick-has-app;
+    // Client ID salvo
+    in property <string> kick-client-id;
+    // conta da Kick conectada
+    in property <bool> kick-logged-in;
+    // nome da conta da Kick
+    in property <string> kick-user-name;
+    // foto da conta da Kick
+    in property <image> kick-user-avatar;
+    // aguardando o login no navegador
+    in property <bool> kick-login-busy;
+    // status/erro do login da Kick
+    in property <string> kick-login-status;
+    // URL de redirecionamento para o app da Kick
+    in property <string> kick-redirect-uri;
+    // sessão do navegador da Kick (seguidos) ativa
+    in property <bool> kick-web-active;
+    // status da sessão do navegador da Kick
+    in property <string> kick-web-status;
+
+    // ---------- YouTube
+    // tem app Google (Client ID) salvo
+    in property <bool> yt-has-app;
+    // Client ID Google salvo
+    in property <string> yt-client-id;
+    // conta Google (API oficial) conectada
+    in property <bool> yt-logged-in;
+    // sessão do navegador do YouTube ativa
+    in property <bool> yt-web-active;
+    // tem alguma conta do YouTube (API ou sessão)
+    in property <bool> yt-account;
+    // nome da conta do YouTube
+    in property <string> yt-user-name;
+    // foto da conta do YouTube
+    in property <image> yt-user-avatar;
+    // aguardando o login Google
+    in property <bool> yt-login-busy;
+    // status/erro do login Google
+    in property <string> yt-login-status;
+    // status da sessão do navegador do YouTube
+    in property <string> yt-web-status;
+    // todos os canais de todas as contas Google (ytChannels)
+    in property <[YtChannelChoice]> yt-channels;
+    // contas Google do navegador e seus canais
+    in property <[YtAccount]> yt-accounts;
+    // carregando/trocando de canal
+    in property <bool> yt-channels-busy;
+    // número de canais inscritos
+    in property <int> yt-subscription-count;
+    // Início/Histórico: tem mais páginas
+    in property <bool> yt-feed-has-more;
+    // Início/Histórico: buscando a próxima página
+    in property <bool> yt-feed-loading-more;
+    // Início/Histórico: fileira de shorts
+    in property <[Item]> yt-feed-shorts;
+    // página do canal: dados do canal (banner, handle, stats, description)
+    in property <Item> yt-channel;
+    // página do canal: aba escolhida "videos" | "shorts" | "streams"
+    in property <string> yt-channel-tab;
+    // página do canal: abas que o canal tem (já na ordem e incluindo a escolhida)
+    in property <[string]> yt-channel-tabs;
+    // página do canal: tem mais páginas na aba
+    in property <bool> yt-channel-has-more;
+    // página do canal: buscando a próxima página
+    in property <bool> yt-channel-loading-more;
+    // página do canal: lives no ar agora
+    in property <[Item]> yt-channel-live;
+
+    // ---------- seguidos e favoritos
+    // seguidos ao vivo (todas as plataformas)
+    in property <[Item]> followed-live;
+    // seguidos fora do ar
+    in property <[Item]> followed-offline;
+    // DERIVADO: lista da barra lateral já filtrada/ordenada (plataforma escolhida, ou "Todos")
+    in property <[Item]> sidebar-channels;
+    // quantos favoritos (☆) existem no PC (favoriteKeys.length)
+    in property <int> favorite-count;
+    // quantos favoritos são do YouTube
+    in property <int> yt-favorite-count;
+
+    // ---------- navegação
+    // itens da página atual (lives, categorias, vídeos ou resultado da busca)
+    in property <[Item]> browse;
+    // DERIVADO: busca, só as categorias
+    in property <[Item]> search-categories;
+    // DERIVADO: busca, só os canais
+    in property <[Item]> search-channels;
+    // DERIVADO: busca, só os vídeos
+    in property <[Item]> search-videos;
+    // título da página
+    in property <string> browse-title;
+    // tipo da página: "followed" | "streams" | "categories" | "search" | "ythome" | "ythistory" | "ytchannel"
+    in property <string> browse-kind: "followed";
+    // categoria aberta em "Em alta" (id)
+    in property <string> browse-game-id;
+    // categoria aberta em "Em alta" (nome)
+    in property <string> browse-game-name;
+    // idioma do filtro de "Em alta" ("" = todos)
+    in property <string> browse-language;
+
+    // ---------- player / multistream
+    // live selecionada (título da janela, "Tocando agora")
+    in property <Item> current;
+    // as vagas (sempre max-streams itens)
+    in property <[SlotData]> slots;
+    // máximo de lives ao mesmo tempo
+    in property <int> max-streams: 4;
+    // vagas abertas na ordem em que foram abertas
+    in property <[int]> order;
+    // quantas lives abertas
+    in property <int> stream-count;
+    // vaga selecionada (áudio e controles)
+    in property <int> focus-index;
+    // vaga cujo chat aparece
+    in property <int> chat-index;
+    // layout com 3+ lives: "grid" | "focus"
+    in property <string> multi-layout: "grid";
+    // mudo geral (botão 🔊 e tecla M)
+    in property <bool> mute-all;
+    // painel do chat aberto (começa com o valor salvo)
+    in property <bool> chat-visible: true;
+
+    // ---------- chat
+    // mensagens do chat da vaga chat-index
+    in property <[ChatLine]> chat-lines;
+    // por vaga: chegou mensagem enquanto o chat dela não estava na tela
+    in property <[bool]> chat-unread;
+
+    // ---------- seletor "Adicionar live"
+    // resultado da busca do seletor
+    in property <[Item]> picker-results;
+    // DERIVADO: o que o seletor mostra (busca ou seguidos ao vivo), já sem as lives abertas
+    in property <[Item]> picker-items;
+    // buscando
+    in property <bool> picker-busy;
+
+    // ---------- callbacks: Kick
+    callback kick-login(/* client-id */ string, /* client-secret */ string);
+    callback set-kick-web-token(string);
+    callback clear-kick-web-token();
+    callback kick-cancel-login();
+    callback kick-logout();
+    callback kick-forget-app();
+
+    // ---------- callbacks: YouTube
+    callback yt-load-channels();
+    callback yt-select-channel(/* authuser */ int, /* page-id */ string);
+    callback load-yt-feed(/* "home" | "history" */ string);
+    callback yt-feed-load-more();
+    callback open-yt-channel(Item);
+    callback set-yt-channel-tab(string);
+    callback yt-channel-load-more();
+    callback yt-rate(/* vaga */ int, /* "like" | "dislike" | "none" */ string);
+    callback yt-login(/* client-id */ string, /* client-secret */ string);
+    callback yt-cancel-login();
+    callback yt-logout();
+    callback yt-forget-app();
+    callback yt-clear-web();
+    callback yt-toggle-subscribe(Item);
+
+    // ---------- callbacks: Twitch e contas
+    callback set-web-token(string);
+    callback clear-web-token();
+    callback start-login();
+    callback open-login-url();
+    callback cancel-login();
+    callback logout();
+    callback import-browser-sessions();
+    callback login-on-site(/* plataforma */ string);
+    callback follow-on-site(Item);
+
+    // ---------- callbacks: navegação
+    callback set-platform(string);
+    callback open-category(Item);
+    callback refresh-followed();
+    callback toggle-favorite(Item);
+    callback load-followed-page();
+    callback load-top-streams(/* game-id */ string, /* game-name */ string);
+    callback set-browse-language(string);
+    callback load-categories();
+    callback search(string);
+    callback open-url(string);
+
+    // ---------- callbacks: player
+    callback play(Item);
+    callback add-stream(Item);
+    callback remove-stream(/* vaga */ int);
+    callback set-focus(/* vaga */ int);
+    callback set-chat-index(/* vaga */ int);
+    callback set-multi-layout(/* "grid" | "focus" */ string);
+    callback stop();
+    callback picker-search(string);
+    // Enter no seletor: se o texto é o login exato de uma live listada, abre e devolve true (o diálogo fecha)
+    callback picker-enter(string) -> bool;
+    callback save-chat-visible(bool);
+    callback set-quality(/* vaga */ int, /* índice */ int);
+    callback toggle-pause(/* vaga */ int);
+    callback set-volume(/* vaga */ int, /* 0–100 */ int);
+    callback seek(/* vaga */ int, /* segundos */ float);
+    callback seek-relative(/* vaga */ int, /* segundos */ float);
+    callback set-mute-all(bool);
+    callback send-chat(/* vaga */ int, /* texto */ string);
+    // toast pedido pela interface (o Rust responde chamando AppWindow.show-toast)
+    callback toast(string);
+}
+
+// Preferências da interface (uiprefs.py; ~/.config/palco/ui.json).
+export global UiPrefs {
+    // "" = só a plataforma escolhida na coluna de canais; "all" = todas juntas
+    in property <string> sidebar-mode;
+    // barra lateral aberta
+    in property <bool> sidebar-visible: true;
+    // aba "Todos" no seletor de plataformas
+    in property <bool> show-all-tab: true;
+    // foto do avatar: "auto" | "twitch" | "kick" | "youtube" | "photo"
+    in property <string> avatar-source: "auto";
+    // foto escolhida pelo usuário
+    in property <image> avatar-photo;
+    // existe foto escolhida
+    in property <bool> has-avatar-photo;
+    // app da Kick embutido no build (login com um botão)
+    in property <bool> kick-embedded;
+
+    callback set-sidebar-mode(string);
+    callback set-sidebar-visible(bool);
+    callback set-show-all-tab(bool);
+    callback set-avatar-source(string);
+    // abre o diálogo nativo de arquivo e copia a imagem (FileDialog + setAvatarPhoto)
+    callback choose-avatar-photo();
+    callback remove-avatar-photo();
+}
+
+// Atualização automática (updater.py).
+export global Updater {
+    // versão instalada
+    in property <string> current-version;
+    // "" | "available" | "downloading" | "installing" | "error"
+    in property <string> state;
+    // versão nova
+    in property <string> latest-version;
+    // progresso do download (0–1)
+    in property <float> progress;
+    // mensagem de erro
+    in property <string> message;
+    // dá para instalar sozinho
+    in property <bool> can-install;
+    // como atualizar à mão
+    in property <string> manual-hint;
+
+    callback check-now();
+    callback dismiss();
+    callback open-page();
+    callback install();
+}

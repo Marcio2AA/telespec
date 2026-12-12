@@ -1,0 +1,74 @@
+// Foto redonda do canal com a inicial de reserva, anel "ao vivo" e selo da plataforma no canto.
+import { Theme } from "Theme.slint";
+
+export component Avatar inherits Rectangle {
+    in property <image> source;
+    // nome do canal: a inicial aparece enquanto a foto não carrega
+    in property <string> fallback: "?";
+    in property <bool> live;
+    // apagado (canal fora do ar / aba não escolhida)
+    in property <bool> dim;
+    // "twitch"/"kick"/"youtube": selo no canto (vazio = sem selo)
+    in property <string> platform;
+    width: 32px;
+    height: 32px;
+
+    property <bool> loaded: root.source.width > 0;
+    property <length> letter: root.width * 0.45;
+
+    circle := Rectangle {
+        border-radius: self.width / 2;
+        background: Theme.surface3;
+        clip: true;
+
+        // inicial: Text estreito com quebra por caractere, recortado na 1ª linha (o Slint não tem substring)
+        if !root.loaded: Rectangle {
+            width: root.letter * 1.2;
+            height: root.letter * 1.25;
+            clip: true;
+            Text {
+                y: 0;
+                width: parent.width;
+                height: root.letter * 10;
+                text: (root.fallback == "" ? "?" : root.fallback).to-uppercase();
+                wrap: char-wrap;
+                vertical-alignment: top;
+                horizontal-alignment: center;
+                color: Theme.text-dim;
+                font-size: root.letter;
+                font-weight: 700;
+            }
+        }
+
+        if root.loaded: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.source;
+            image-fit: cover;
+            opacity: root.dim ? 0.45 : 1;
+        }
+    }
+
+    if root.live: Rectangle {
+        border-radius: self.width / 2;
+        border-color: Theme.live;
+        border-width: 2px;
+    }
+
+    // selo da plataforma no canto inferior direito
+    if root.platform != "": Rectangle {
+        property <length> s: max(12px, Math.round(root.width / 1px * 0.42) * 1px);
+        width: self.s + 2px;
+        height: self.s + 2px;
+        x: root.width - self.width + 3px;
+        y: root.height - self.height + 3px;
+        border-radius: Math.round(self.width / 1px * 0.32) * 1px;
+        background: Theme.surface;
+        opacity: root.dim ? 0.6 : 1;
+        Image {
+            width: parent.s;
+            height: parent.s;
+            source: root.platform == "kick" ? @image-url("img/badge-kick.svg") : root.platform == "youtube" ? @image-url("img/badge-youtube.svg") : @image-url("img/badge-twitch.svg");
+        }
+    }
+}

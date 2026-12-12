@@ -1,0 +1,699 @@
+// Barra lateral: logo, menu da conta (avatar), seletor de plataforma, busca, navegação,
+// canais seguidos e "tocando agora".
+import { Theme } from "Theme.slint";
+import { Item, Backend, UiPrefs, Updater } from "backend.slint";
+import { Nav } from "state.slint";
+import { TButton } from "TButton.slint";
+import { Avatar } from "Avatar.slint";
+import { ChannelRow } from "ChannelRow.slint";
+import { TField } from "widgets.slint";
+import { ListView } from "std-widgets.slint";
+
+// Uma opção do seletor de plataforma: só o selo; a escolhida mostra também o nome (e estica)
+component PlatTab inherits Rectangle {
+    in property <string> key;
+    in property <bool> sel;
+    callback clicked();
+    property <bool> is-all: root.key == "all";
+    horizontal-stretch: root.sel ? 3 : 1;
+    preferred-width: 10px;
+    border-radius: 6px;
+    background: root.sel ? Theme.surface3 : ta.has-hover ? #ffffff18 : transparent;
+    border-width: 1px;
+    border-color: root.sel ? (root.is-all ? Theme.accent : Theme.platform-color(root.key)) : transparent;
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        if !root.is-all: VerticalLayout {
+            alignment: center;
+            Image {
+                width: 15px;
+                height: 15px;
+                source: root.key == "kick" ? @image-url("img/badge-kick.svg") : root.key == "youtube" ? @image-url("img/badge-youtube.svg") : @image-url("img/badge-twitch.svg");
+            }
+        }
+        if root.is-all: HorizontalLayout {
+            spacing: 2px;
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 11px;
+                    height: 11px;
+                    source: @image-url("img/badge-twitch.svg");
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 11px;
+                    height: 11px;
+                    source: @image-url("img/badge-kick.svg");
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 11px;
+                    height: 11px;
+                    source: @image-url("img/badge-youtube.svg");
+                }
+            }
+        }
+        // o nome só aparece na opção escolhida (as outras: só o selo; o nome vai na dica)
+        if root.sel: Text {
+            text: root.is-all ? "Todos" : Theme.platform-name(root.key);
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    if !root.sel: Tooltip {
+        text: @markdown("\{root.is-all ? "Todas as plataformas na lista de canais" : Theme.platform-name(root.key)}");
+    }
+}
+
+// Item da navegação (Início, Seguindo, Em alta, Categorias, Histórico)
+component NavItem inherits Rectangle {
+    in property <string> key;
+    in property <string> label;
+    in property <string> icon;
+    property <bool> sel: Nav.page == "browse" && Backend.browse-kind == root.key;
+    callback clicked();
+    height: 36px;
+    border-radius: 6px;
+    background: root.sel ? Theme.surface3 : ta.has-hover ? Theme.surface2 : transparent;
+    if root.sel: Rectangle {
+        x: 0;
+        width: 3px;
+        height: 20px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+    Text {
+        x: 10px;
+        width: 22px;
+        horizontal-alignment: center;
+        text: root.icon;
+        color: root.sel ? Theme.text : Theme.text-dim;
+        font-size: 15px;
+    }
+    Text {
+        x: 40px;
+        text: root.label;
+        color: root.sel ? Theme.text : Theme.text-dim;
+        font-size: 14px;
+        font-weight: 600;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    callback open-player();
+    callback browsed();
+    background: Theme.surface;
+
+    // "Todos": a coluna de canais mistura as plataformas, ordenada por espectadores
+    property <bool> mixed: UiPrefs.sidebar-mode == "all";
+    property <string> plat: Backend.platform;
+    property <string> first-connected: Backend.logged-in ? "twitch" : Backend.kick-logged-in ? "kick" : Backend.yt-account ? "youtube" : "";
+    // de onde vem a foto do avatar: escolha do menu "Foto do perfil" (se a conta ainda estiver conectada)
+    property <string> avatar-plat: UiPrefs.avatar-source == "photo" && UiPrefs.has-avatar-photo ? "photo"
+        : (UiPrefs.avatar-source == "twitch" || UiPrefs.avatar-source == "kick" || UiPrefs.avatar-source == "youtube") && root.connected(UiPrefs.avatar-source) ? UiPrefs.avatar-source
+        : root.first-connected;
+
+    pure function connected(p: string) -> bool {
+        p == "kick" ? Backend.kick-logged-in : p == "youtube" ? Backend.yt-account : Backend.logged-in
+    }
+    pure function acc-name(p: string) -> string {
+        p == "kick" ? Backend.kick-user-name : p == "youtube" ? Backend.yt-user-name : Backend.user-name
+    }
+    pure function acc-avatar(p: string) -> image {
+        p == "kick" ? Backend.kick-user-avatar : p == "youtube" ? Backend.yt-user-avatar : Backend.user-avatar
+    }
+    pure function of-plat(p: string) -> string {
+        p == "youtube" ? "do YouTube" : "da " + Theme.platform-name(p)
+    }
+    pure function in-plat(p: string) -> string {
+        p == "youtube" ? "no YouTube" : "na " + Theme.platform-name(p)
+    }
+    function connect(p: string) {
+        if p == "youtube" {
+            Nav.dialog = "youtube";
+            return;
+        }
+        if p == "kick" {
+            if Backend.kick-logged-in || !UiPrefs.kick-embedded {
+                Nav.dialog = "kick";
+            } else if !Backend.kick-login-busy {
+                Backend.kick-login("", "");
+            }
+            return;
+        }
+        if !Backend.logged-in && !Backend.login-busy {
+            Backend.start-login();
+        }
+    }
+    function choose-platform(p: string) {
+        // "Todos" só muda a coluna de canais; busca e páginas seguem a última plataforma escolhida
+        if p == "all" {
+            UiPrefs.set-sidebar-mode("all");
+            return;
+        }
+        UiPrefs.set-sidebar-mode("");
+        Backend.set-platform(p);
+        root.browsed();
+    }
+
+    property <string> empty-text: root.mixed
+        ? (Backend.logged-in || Backend.favorite-count > 0 || Backend.kick-web-active ? "Carregando…" : "Entre com a Twitch e importe quem você segue na Kick (menu do avatar)")
+        : root.plat == "kick"
+        ? (Backend.favorite-count > 0 || Backend.kick-web-active ? "Carregando…" : "Importe quem você segue (menu do avatar → Conectar a Kick) ou marque canais com ☆")
+        : root.plat == "youtube"
+        ? (Backend.yt-account || Backend.yt-favorite-count > 0 ? "Carregando…" : "Conecte o YouTube (botão Conectar acima) para ver suas inscrições, ou marque canais com ☆")
+        : (Backend.logged-in ? "Carregando…" : "Entre com a Twitch para ver quem você segue");
+
+    // borda direita
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.border;
+    }
+
+    VerticalLayout {
+        padding: 10px;
+        padding-right: 11px;
+        spacing: 6px;
+
+        // ---- cabeçalho: logo, ocultar a barra e o avatar (abre o menu da conta)
+        HorizontalLayout {
+            spacing: 8px;
+            padding-bottom: 4px;
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: 7px;
+                background: Theme.accent;
+                Text {
+                    text: "▶";
+                    color: white;
+                    font-size: 15px;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: "TeleSpec";
+                color: Theme.text;
+                font-size: 17px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            TButton {
+                ghost: true;
+                icon-text: "«";
+                font-size: 16px;
+                width: 30px;
+                height: 30px;
+                tip: "Ocultar a barra lateral (Ctrl+B)";
+                clicked => {
+                    UiPrefs.set-sidebar-visible(false);
+                }
+            }
+            me := Rectangle {
+                width: 32px;
+                height: 32px;
+                Avatar {
+                    width: 32px;
+                    height: 32px;
+                    source: root.avatar-plat == "photo" ? UiPrefs.avatar-photo : root.avatar-plat != "" ? root.acc-avatar(root.avatar-plat) : @image-url("");
+                    fallback: root.avatar-plat != "" && root.avatar-plat != "photo" ? root.acc-name(root.avatar-plat) : (root.first-connected != "" ? root.acc-name(root.first-connected) : "?");
+                    platform: root.avatar-plat == "photo" ? "" : root.avatar-plat;
+                }
+                // anel no hover: deixa claro que é clicável
+                Rectangle {
+                    x: -3px;
+                    y: -3px;
+                    width: parent.width + 6px;
+                    height: parent.height + 6px;
+                    border-radius: self.width / 2;
+                    border-width: 2px;
+                    border-color: av-ta.has-hover ? Theme.border : transparent;
+                }
+                user-menu := ContextMenuArea {
+                    Menu {
+                        // -- contas, uma plataforma por bloco (mesma ordem do seletor)
+                        MenuItem {
+                            title: "CONTAS";
+                            enabled: false;
+                        }
+                        MenuItem {
+                            title: Backend.logged-in ? "Twitch — " + Backend.user-name + " ✓" : "Conectar a Twitch…";
+                            enabled: !Backend.logged-in;
+                            activated => {
+                                root.connect("twitch");
+                            }
+                        }
+                        if Backend.logged-in: MenuItem {
+                            title: Backend.web-token-user != "" ? "    Login web (sem anúncios): ativo ✓" : "    Login web (sem anúncios)…";
+                            activated => {
+                                Nav.dialog = "webtoken";
+                            }
+                        }
+                        if Backend.logged-in: MenuItem {
+                            title: "    Sair da Twitch";
+                            activated => {
+                                Backend.logout();
+                            }
+                        }
+                        MenuItem {
+                            title: Backend.kick-logged-in ? "Kick — " + Backend.kick-user-name + " ✓  (gerenciar…)" : "Conectar a Kick…";
+                            activated => {
+                                Nav.dialog = "kick";
+                            }
+                        }
+                        MenuItem {
+                            title: Backend.yt-account ? "YouTube — " + Backend.yt-user-name + " ✓  (gerenciar…)" : "Conectar o YouTube…";
+                            activated => {
+                                Nav.dialog = "youtube";
+                            }
+                        }
+                        MenuItem {
+                            title: "Importar sessão do navegador";
+                            activated => {
+                                Backend.import-browser-sessions();
+                            }
+                        }
+                        MenuSeparator { }
+                        // -- aparência
+                        Menu {
+                            title: "Foto do perfil";
+                            MenuItem {
+                                title: "Automática (primeira conta conectada)";
+                                checkable: true;
+                                checked: UiPrefs.avatar-source == "auto";
+                                activated => {
+                                    UiPrefs.set-avatar-source("auto");
+                                }
+                            }
+                            MenuItem {
+                                title: "Foto da Twitch";
+                                enabled: Backend.logged-in;
+                                checkable: true;
+                                checked: UiPrefs.avatar-source == "twitch";
+                                activated => {
+                                    UiPrefs.set-avatar-source("twitch");
+                                }
+                            }
+                            MenuItem {
+                                title: "Foto da Kick";
+                                enabled: Backend.kick-logged-in;
+                                checkable: true;
+                                checked: UiPrefs.avatar-source == "kick";
+                                activated => {
+                                    UiPrefs.set-avatar-source("kick");
+                                }
+                            }
+                            MenuItem {
+                                title: "Foto do YouTube";
+                                enabled: Backend.yt-account;
+                                checkable: true;
+                                checked: UiPrefs.avatar-source == "youtube";
+                                activated => {
+                                    UiPrefs.set-avatar-source("youtube");
+                                }
+                            }
+                            MenuSeparator { }
+                            MenuItem {
+                                title: UiPrefs.has-avatar-photo ? "Trocar a minha foto…" : "Escolher uma foto…";
+                                checkable: UiPrefs.has-avatar-photo;
+                                checked: UiPrefs.avatar-source == "photo";
+                                activated => {
+                                    UiPrefs.choose-avatar-photo();
+                                }
+                            }
+                            if UiPrefs.has-avatar-photo: MenuItem {
+                                title: "Remover a minha foto";
+                                activated => {
+                                    UiPrefs.remove-avatar-photo();
+                                }
+                            }
+                        }
+                        MenuItem {
+                            title: "Mostrar a aba “Todos” no seletor";
+                            checkable: true;
+                            checked: UiPrefs.show-all-tab;
+                            activated => {
+                                UiPrefs.set-show-all-tab(!UiPrefs.show-all-tab);
+                            }
+                        }
+                        MenuSeparator { }
+                        MenuItem {
+                            title: "Procurar atualizações (versão " + Updater.current-version + ")";
+                            activated => {
+                                Updater.check-now();
+                            }
+                        }
+                    }
+                    av-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            user-menu.show({ x: 0px, y: me.height + 6px });
+                        }
+                    }
+                }
+                Tooltip {
+                    text: @markdown("Contas e preferências");
+                }
+            }
+        }
+
+        // ---- plataforma das páginas de navegação e da busca (único seletor; ordem fixa)
+        Rectangle {
+            height: 34px;
+            border-radius: 8px;
+            background: Theme.surface2;
+            border-width: 1px;
+            border-color: Theme.border;
+            HorizontalLayout {
+                padding: 3px;
+                spacing: 3px;
+                PlatTab {
+                    key: "twitch";
+                    sel: !root.mixed && root.plat == "twitch";
+                    clicked => {
+                        root.choose-platform("twitch");
+                    }
+                }
+                PlatTab {
+                    key: "kick";
+                    sel: !root.mixed && root.plat == "kick";
+                    clicked => {
+                        root.choose-platform("kick");
+                    }
+                }
+                PlatTab {
+                    key: "youtube";
+                    sel: !root.mixed && root.plat == "youtube";
+                    clicked => {
+                        root.choose-platform("youtube");
+                    }
+                }
+                if UiPrefs.show-all-tab: PlatTab {
+                    key: "all";
+                    sel: root.mixed;
+                    clicked => {
+                        root.choose-platform("all");
+                    }
+                }
+            }
+        }
+
+        // ---- a plataforma escolhida não tem conta: um aviso só, com a ação
+        // (a Kick sem sessão do navegador já tem o aviso dela abaixo)
+        if !root.mixed && !root.connected(root.plat) && !(root.plat == "kick" && !Backend.kick-web-active): Rectangle {
+            border-radius: 7px;
+            background: Theme.surface2;
+            border-width: 1px;
+            border-color: Theme.platform-color(root.plat);
+            HorizontalLayout {
+                padding: 8px;
+                padding-top: 7px;
+                padding-bottom: 7px;
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                    text: "Sem conta " + root.of-plat(root.plat) + " conectada";
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                TButton {
+                    primary: true;
+                    text: "Conectar";
+                    clicked => {
+                        root.connect(root.plat);
+                    }
+                }
+            }
+        }
+
+        // ---- busca
+        Rectangle {
+            height: 42px;
+            search := TField {
+                y: 2px;
+                height: 40px;
+                left-pad: 32px;
+                placeholder: "Buscar " + root.in-plat(root.plat);
+                accepted(t) => {
+                    Backend.search(t);
+                    root.browsed();
+                    Nav.refocus();
+                }
+                escape => {
+                    Nav.refocus();
+                }
+                Text {
+                    x: 11px;
+                    text: "⌕";
+                    color: Theme.text-faint;
+                    font-size: 17px;
+                }
+            }
+        }
+
+        // ---- navegação: ícones na mesma coluna; "Histórico" (da conta) separado das páginas públicas
+        if root.plat == "youtube": NavItem {
+            key: "ythome";
+            label: "Início";
+            icon: "⌂";
+            clicked => {
+                Backend.load-yt-feed("home");
+                root.browsed();
+            }
+        }
+        NavItem {
+            key: "followed";
+            label: Theme.followed-label(root.plat);
+            icon: "♥";
+            clicked => {
+                Backend.load-followed-page();
+                root.browsed();
+            }
+        }
+        NavItem {
+            key: "streams";
+            label: "Em alta";
+            icon: "↗";
+            clicked => {
+                Backend.load-top-streams("", "");
+                root.browsed();
+            }
+        }
+        NavItem {
+            key: "categories";
+            label: "Categorias";
+            icon: "▦";
+            clicked => {
+                Backend.load-categories();
+                root.browsed();
+            }
+        }
+        if root.plat == "youtube": Rectangle {
+            height: 9px;
+            Rectangle {
+                width: parent.width - 16px;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+        if root.plat == "youtube": NavItem {
+            key: "ythistory";
+            label: "Histórico";
+            icon: "↺";
+            clicked => {
+                Backend.load-yt-feed("history");
+                root.browsed();
+            }
+        }
+
+        HorizontalLayout {
+            padding-top: 10px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.mixed ? "TODAS AS PLATAFORMAS" : root.plat == "kick" ? "FAVORITOS DA KICK" : root.plat == "youtube" ? "INSCRIÇÕES DO YOUTUBE" : "CANAIS SEGUIDOS";
+                overflow: elide;
+                color: Theme.text-dim;
+                font-size: 12px;
+                font-weight: 700;
+                letter-spacing: 0.6px;
+            }
+            Rectangle {
+                width: 20px;
+                Text {
+                    text: "⟳";
+                    color: rta.has-hover ? Theme.text : Theme.text-faint;
+                    font-size: 15px;
+                }
+                rta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Backend.refresh-followed();
+                    }
+                }
+                Tooltip {
+                    text: @markdown("Atualizar a lista");
+                }
+            }
+        }
+
+        if (root.mixed || root.plat == "kick") && !Backend.kick-web-active: Rectangle {
+            border-radius: 7px;
+            background: Theme.surface2;
+            border-width: 1px;
+            border-color: Theme.kick;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                Text {
+                    wrap: word-wrap;
+                    text: "A Kick só mostra quem você segue pela sua sessão do navegador. Esteja logado no kick.com no navegador e importe:";
+                    color: Theme.text-dim;
+                    font-size: 11px;
+                }
+                TButton {
+                    primary: true;
+                    text: "Importar seguidos da Kick";
+                    clicked => {
+                        Backend.import-browser-sessions();
+                    }
+                }
+            }
+        }
+
+        // ---- lista lateral de seguidos (ao vivo primeiro)
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 60px;
+            follow-list := ListView {
+                for ch in Backend.sidebar-channels: Rectangle {
+                    height: 46px;
+                    ChannelRow {
+                        y: 0;
+                        width: parent.width - 6px;
+                        height: 44px;
+                        compact: true;
+                        show-platform: root.mixed;
+                        info: ch;
+                        active: ch.is-open;
+                        can-add: Backend.stream-count > 0 && Backend.stream-count < Backend.max-streams && !ch.is-open;
+                        // YouTube fora do ar: abre a página do canal (vídeos e shorts)
+                        clicked => {
+                            if ch.platform == "youtube" && !ch.live {
+                                Backend.open-yt-channel(ch);
+                                root.browsed();
+                            } else {
+                                Backend.play(ch);
+                                root.open-player();
+                            }
+                        }
+                        add-clicked => {
+                            Backend.add-stream(ch);
+                            root.open-player();
+                        }
+                        channel-clicked => {
+                            Backend.open-yt-channel(ch);
+                            root.browsed();
+                        }
+                    }
+                }
+            }
+            if Backend.sidebar-channels.length == 0: Text {
+                width: parent.width - 20px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                text: root.empty-text;
+                color: Theme.text-faint;
+                font-size: 13px;
+            }
+        }
+
+        // ---- "tocando agora" quando estiver fora da tela do player
+        if Nav.page != "player" && Backend.current.login != "": Rectangle {
+            height: 56px;
+            border-radius: 8px;
+            background: Theme.surface3;
+            border-width: 1px;
+            border-color: Theme.accent;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.open-player();
+                }
+            }
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Avatar {
+                        width: 36px;
+                        height: 36px;
+                        source: Backend.current.avatar;
+                        fallback: Backend.current.name;
+                        live: true;
+                        platform: Backend.current.platform;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 0px;
+                    Text {
+                        text: Backend.stream-count > 1 ? "Tocando agora · " + Backend.stream-count + " lives" : "Tocando agora";
+                        color: Theme.accent-hover;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: Backend.current.name;
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                }
+                Rectangle {
+                    width: 20px;
+                    Text {
+                        text: "✕";
+                        color: xta.has-hover ? Theme.text : Theme.text-dim;
+                        font-size: 14px;
+                    }
+                    xta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            Backend.stop();
+                        }
+                    }
+                    Tooltip {
+                        text: @markdown("Fechar");
+                    }
+                }
+            }
+        }
+    }
+}

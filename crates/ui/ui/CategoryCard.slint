@@ -1,0 +1,50 @@
+// Cartão de categoria: capa 3:4 e nome.
+import { Theme } from "Theme.slint";
+import { Item } from "backend.slint";
+
+export component CategoryCard inherits Rectangle {
+    in property <Item> info;
+    callback clicked();
+
+    property <length> art-h: root.width * 4 / 3;
+
+    ma := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.art-h;
+            border-radius: 6px;
+            background: Theme.surface2;
+            clip: true;
+            transform-scale-x: ma.has-hover ? 104% : 100%;
+            transform-scale-y: ma.has-hover ? 104% : 100%;
+            animate transform-scale-x, transform-scale-y { duration: 120ms; }
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.info.art;
+                image-fit: cover;
+            }
+            if ma.has-hover: Rectangle {
+                border-radius: 6px;
+                border-color: Theme.accent;
+                border-width: 3px;
+            }
+        }
+        Text {
+            x: 0;
+            y: root.art-h + 8px;
+            width: root.width;
+            text: root.info.name;
+            color: ma.has-hover ? Theme.accent-hover : Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+            overflow: elide;
+        }
+    }
+}
