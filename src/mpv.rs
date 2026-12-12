@@ -53,6 +53,13 @@ pub struct EventProperty {
 }
 
 #[repr(C)]
+pub struct EventLogMessage {
+    pub prefix: *const c_char,
+    pub level: *const c_char,
+    pub text: *const c_char,
+}
+
+#[repr(C)]
 pub struct EventEndFile {
     pub reason: c_int,
     pub error: c_int,
@@ -66,6 +73,7 @@ pub const FORMAT_DOUBLE: c_int = 5;
 
 pub const EVENT_NONE: c_int = 0;
 pub const EVENT_SHUTDOWN: c_int = 1;
+pub const EVENT_LOG_MESSAGE: c_int = 2;
 pub const EVENT_END_FILE: c_int = 7;
 pub const EVENT_FILE_LOADED: c_int = 8;
 pub const EVENT_PLAYBACK_RESTART: c_int = 21;
@@ -96,6 +104,9 @@ unsafe extern "C" {
     fn mpv_wait_event(h: *mut MpvHandle, timeout: f64) -> *mut Event;
     fn mpv_set_wakeup_callback(h: *mut MpvHandle, cb: Option<extern "C" fn(*mut c_void)>, d: *mut c_void);
     fn mpv_error_string(err: c_int) -> *const c_char;
+    fn mpv_get_property_string(h: *mut MpvHandle, name: *const c_char) -> *mut c_char;
+    fn mpv_free(data: *mut c_void);
+    fn mpv_request_log_messages(h: *mut MpvHandle, min_level: *const c_char) -> c_int;
     fn mpv_render_context_create(res: *mut *mut MpvRenderCtx, h: *mut MpvHandle, params: *mut RenderParam) -> c_int;
     fn mpv_render_context_set_update_callback(
         ctx: *mut MpvRenderCtx,
@@ -163,6 +174,7 @@ pub enum Prop {
 }
 
 pub enum PlayerEvent {
+    Log(String),
     Prop(String, Prop),
     FileLoaded,
     PlaybackRestart,
@@ -177,24 +189,37 @@ impl Player {
         }
         let p = Player { id, h, rctx: ptr::null_mut() };
         let vol = format!("{volume:.0}");
+        let hwdec = std::env::var("TELESPEC_HWDEC").unwrap_or_else(|_| "auto-safe".into());
+        let debug = std::env::var_os("TELESPEC_DEBUG").is_some();
         for (k, v) in [
             ("vo", "libmpv"),
-            ("hwdec", "auto-safe"),
+            ("hwdec", hwdec.as_str()),
             ("config", "no"),
             ("load-scripts", "no"),
             ("ytdl", "no"),
             ("osc", "no"),
+            ("idle", "yes"),
+            ("keep-open", "no"),
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
             ("terminal", "no"),
-            ("audio-client-name", "palco-slint"),
-            ("hls-bitrate", "max"),
-            ("keep-open", "no"),
+            ("audio-client-name", "telespec"),
             ("volume", vol.as_str()),
-            // a live da Twitch: segmentos chegam em tempo real, buffer curto basta
+            // lives; vídeos gravados e shorts vão sem cache (opção do loadfile)
             ("cache", "yes"),
-            ("demuxer-max-bytes", "64MiB"),
-            ("demuxer-readahead-secs", "10"),
+            ("network-timeout", "100"),
+            // live não precisa do cache padrão de 150 MiB
+            ("demuxer-max-bytes", "32MiB"),
+            ("demuxer-max-back-bytes", "8MiB"),
+            ("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"),
+            // scripts embutidos que o TeleSpec não usa (cada um é uma thread parada + memória)
+            ("load-stats-overlay", "no"),
+            ("load-console", "no"),
+            ("load-select", "no"),
+            ("load-commands", "no"),
+            ("load-context-menu", "no"),
+            ("load-positioning", "no"),
+            ("load-auto-profiles", "no"),
         ] {
             let r = unsafe { mpv_set_option_string(h, cs(k).as_ptr(), cs(v).as_ptr()) };
             if r < 0 {
@@ -202,6 +227,7 @@ impl Player {
             }
         }
         let r = unsafe { mpv_initialize(h) };
+        unsafe { mpv_request_log_messages(h, cs(if debug { "v" } else { "warn" }).as_ptr()) };
         if r < 0 {
             unsafe { mpv_terminate_destroy(h) };
             return Err(format!("mpv_initialize: {}", err_str(r)));
@@ -211,11 +237,13 @@ impl Player {
             ("mute", FORMAT_FLAG),
             ("volume", FORMAT_DOUBLE),
             ("paused-for-cache", FORMAT_FLAG),
-            ("core-idle", FORMAT_FLAG),
+            ("idle-active", FORMAT_FLAG),
+            ("time-pos", FORMAT_DOUBLE),
+            ("duration", FORMAT_DOUBLE),
             ("dwidth", FORMAT_INT64),
             ("dheight", FORMAT_INT64),
+            ("height", FORMAT_INT64),
             ("hwdec-current", FORMAT_STRING),
-            ("estimated-vf-fps", FORMAT_DOUBLE),
             ("video-codec", FORMAT_STRING),
         ] {
             unsafe { mpv_observe_property(h, 0, cs(name).as_ptr(), fmt) };
@@ -306,6 +334,23 @@ impl Player {
         }
     }
 
+    /// Lê uma propriedade como texto ("" se não existir).
+    pub fn get(&self, name: &str) -> String {
+        let p = unsafe { mpv_get_property_string(self.h, cs(name).as_ptr()) };
+        if p.is_null() {
+            return String::new();
+        }
+        let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
+        unsafe { mpv_free(p as *mut c_void) };
+        s
+    }
+
+    /// Tem alguma faixa de áudio carregada.
+    pub fn has_audio_track(&self) -> bool {
+        let n: usize = self.get("track-list/count").parse().unwrap_or(0);
+        (0..n).any(|i| self.get(&format!("track-list/{i}/type")) == "audio")
+    }
+
     pub fn set(&self, name: &str, value: &str) {
         unsafe { mpv_set_property_string(self.h, cs(name).as_ptr(), cs(value).as_ptr()) };
     }
@@ -319,6 +364,12 @@ impl Player {
                 EVENT_NONE => break,
                 EVENT_SHUTDOWN => break,
                 EVENT_FILE_LOADED => out.push(PlayerEvent::FileLoaded),
+                EVENT_LOG_MESSAGE => {
+                    let m = unsafe { &*(ev.data as *const EventLogMessage) };
+                    let s = |p: *const c_char| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
+                    let text: String = s(m.text).trim_end().chars().take(300).collect();
+                    out.push(PlayerEvent::Log(format!("[{}] {}: {}", s(m.prefix), s(m.level), text)));
+                }
                 EVENT_PLAYBACK_RESTART => out.push(PlayerEvent::PlaybackRestart),
                 EVENT_END_FILE => {
                     let ef = unsafe { &*(ev.data as *const EventEndFile) };

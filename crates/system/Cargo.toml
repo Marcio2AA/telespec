@@ -14,3 +14,23 @@ regex.workspace = true
 base64.workspace = true
 sha2.workspace = true
 hex.workspace = true
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+ed25519-dalek = "3.0.0"
+aes = "0.9.4"
+cbc = "0.2.1"
+pbkdf2 = "0.13.0"
+sha1.workspace = true
+wry = { version = "0.58.2", optional = true }
+tao = { version = "0.38.0", optional = true }
+
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Power"] }
+
+[features]
+default = ["site"]
+# janela "Seguir no site" (wry + tao; no Linux usa o WebKitGTK do sistema)
+site = ["dep:wry", "dep:tao"]
