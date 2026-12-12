@@ -33,7 +33,12 @@ pub fn log_file() -> PathBuf {
     std::env::var("TELESPEC_LOG").map(PathBuf::from).unwrap_or_else(|_| cache_dir().join("telespec.log"))
 }
 
-/// Primeira vez como TeleSpec: copia a configuração do Palco (ou do Twitch Player, nome antigo).
+/// Logins OAuth que NÃO são copiados do Palco: o token de renovação vale uma vez só, então o
+/// app que renovasse primeiro derrubaria o login do outro (aconteceu com a Twitch).
+const NOT_COPIED: [&str; 3] = ["tokens.json", "kick_tokens.json", "youtube_tokens.json"];
+
+/// Primeira vez como TeleSpec: copia a configuração do Palco (ou do Twitch Player, nome antigo),
+/// menos os logins OAuth (NOT_COPIED): esses o usuário refaz no TeleSpec.
 pub fn migrate() {
     let d = dir();
     if d.exists() {
@@ -56,6 +61,9 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     for e in std::fs::read_dir(src)? {
         let e = e?;
         let to = dst.join(e.file_name());
+        if NOT_COPIED.iter().any(|n| e.file_name() == *n) {
+            continue;
+        }
         if e.file_type()?.is_dir() {
             copy_dir(&e.path(), &to)?;
         } else {

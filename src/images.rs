@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::mpsc;
 use std::sync::{Mutex, OnceLock};
 
 type Waiter = Box<dyn FnOnce(&slint::Image)>;
@@ -16,7 +15,14 @@ thread_local! {
     static PENDING: RefCell<HashMap<String, Vec<Waiter>>> = RefCell::new(HashMap::new());
 }
 
-static QUEUE: OnceLock<Mutex<mpsc::Sender<String>>> = OnceLock::new();
+/// Fila de downloads: os pedidos mais NOVOS saem primeiro (o que acabou de aparecer na tela
+/// vem antes das dezenas de fotos pedidas ao abrir o app).
+struct Queue {
+    list: Mutex<Vec<String>>,
+    cv: std::sync::Condvar,
+}
+
+static QUEUE: OnceLock<Queue> = OnceLock::new();
 const MEM_MAX: usize = 3000;
 const DISK_MAX: u64 = 200 * 1024 * 1024;
 
@@ -30,24 +36,31 @@ fn disk_path(url: &str) -> PathBuf {
     dir().join(format!("{:016x}", h.finish()))
 }
 
-fn queue() -> &'static Mutex<mpsc::Sender<String>> {
-    QUEUE.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<String>();
-        let rx = std::sync::Arc::new(Mutex::new(rx));
+fn queue() -> &'static Queue {
+    static START: std::sync::Once = std::sync::Once::new();
+    let q = QUEUE.get_or_init(|| Queue { list: Mutex::new(Vec::new()), cv: std::sync::Condvar::new() });
+    START.call_once(|| {
         let _ = std::fs::create_dir_all(dir());
         std::thread::spawn(trim_disk);
         for _ in 0..8 {
-            let rx = rx.clone();
             std::thread::spawn(move || {
                 loop {
-                    let Ok(url) = rx.lock().unwrap().recv() else { return };
+                    let url = {
+                        let mut l = q.list.lock().unwrap();
+                        loop {
+                            if let Some(u) = l.pop() {
+                                break u;
+                            }
+                            l = q.cv.wait(l).unwrap();
+                        }
+                    };
                     let bytes = fetch(&url);
                     let _ = slint::invoke_from_event_loop(move || deliver(url, bytes));
                 }
             });
         }
-        Mutex::new(tx)
-    })
+    });
+    q
 }
 
 fn fetch(url: &str) -> Option<Vec<u8>> {
@@ -55,7 +68,13 @@ fn fetch(url: &str) -> Option<Vec<u8>> {
     if let Ok(b) = std::fs::read(&p) {
         return Some(b);
     }
-    let r = telespec_core::util::http().get(url).send().ok()?;
+    let r = match telespec_core::util::http().get(url).send() {
+        Ok(r) => r,
+        Err(e) => {
+            log::debug!("imagem {url}: {e}");
+            return None;
+        }
+    };
     if !r.status().is_success() {
         log::debug!("imagem {url}: {}", r.status());
         return None;
@@ -124,7 +143,9 @@ pub fn get(url: &str, ready: impl FnOnce(&slint::Image) + 'static) -> slint::Ima
         list.len() == 1
     });
     if first {
-        let _ = queue().lock().unwrap().send(url.to_string());
+        let q = queue();
+        q.list.lock().unwrap().push(url.to_string());
+        q.cv.notify_one();
     }
     slint::Image::default()
 }
@@ -135,6 +156,7 @@ pub fn cached(url: &str) -> Option<slint::Image> {
 }
 
 /// Imagem a partir de bytes já baixados (emotes que o chat baixou), guardada na memória.
+#[allow(dead_code)] // ainda sem uso na interface
 pub fn from_bytes(url: &str, bytes: &[u8]) -> slint::Image {
     if let Some(i) = cached(url) {
         return i;
@@ -144,4 +166,28 @@ pub fn from_bytes(url: &str, bytes: &[u8]) -> slint::Image {
         MEM.with(|m| m.borrow_mut().insert(url.to_string(), img.clone()));
     }
     img
+}
+
+#[cfg(test)]
+mod tests {
+    /// TELESPEC_IMG_DIR=<pasta> cargo test decode_cache -- --nocapture
+    #[test]
+    fn decode_cache() {
+        let Ok(d) = std::env::var("TELESPEC_IMG_DIR") else { return };
+        let (mut ok, mut bad) = (0, 0);
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            let b = std::fs::read(e.path()).unwrap();
+            let img = slint::Image::load_from_data(&b, None);
+            match img {
+                Ok(i) if i.size().width > 0 => ok += 1,
+                _ => {
+                    bad += 1;
+                    if bad < 4 {
+                        println!("falhou: {:?} {:02x?}", e.path(), &b[..16.min(b.len())]);
+                    }
+                }
+            }
+        }
+        println!("ok={ok} falhou={bad}");
+    }
 }

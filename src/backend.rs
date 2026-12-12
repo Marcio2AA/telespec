@@ -60,6 +60,7 @@ impl App {
     }
 
     /// Usar sem conta da Twitch: vai direto para a Kick.
+    #[allow(dead_code)] // ainda sem uso na interface
     pub fn skip_twitch(&mut self) {
         self.cfg.set("skip_twitch", json!(true));
         self.cfg.save();
@@ -68,6 +69,7 @@ impl App {
     }
 
     /// Volta para a tela de entrar com a Twitch.
+    #[allow(dead_code)] // ainda sem uso na interface
     pub fn want_twitch_login(&mut self) {
         self.cfg.set("skip_twitch", json!(false));
         self.cfg.save();

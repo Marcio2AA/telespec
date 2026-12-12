@@ -524,7 +524,9 @@ mod tests {
         assert_eq!(l.name, "?");
         assert_eq!(room_of_channel("chatrooms.123.v2").as_deref(), Some("123"));
         assert_eq!(room_of_channel("channel.123"), None);
-        assert_eq!(sub_msg("pusher:subscribe", "9"), r#"{"data":{"auth":"","channel":"chatrooms.9.v2"},"event":"pusher:subscribe"}"#);
+        // compara o JSON lido: a ordem das chaves muda se outro crate ligar o preserve_order
+        let got: Value = serde_json::from_str(&sub_msg("pusher:subscribe", "9")).unwrap();
+        assert_eq!(got, json!({"data": {"auth": "", "channel": "chatrooms.9.v2"}, "event": "pusher:subscribe"}));
     }
 
     #[test]

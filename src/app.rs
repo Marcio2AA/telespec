@@ -140,6 +140,7 @@ impl Dirty {
 
 /// Uma live aberta na multistream (o StreamSlot do Palco).
 pub struct Slot {
+    #[allow(dead_code)] // ainda sem uso na interface
     pub index: usize,
     pub used: bool,
     /// dados do canal + status/likes/rating/views/date/chatLogin/ratingBusy em `extra`
@@ -210,6 +211,7 @@ impl Slot {
         let c = self.info.extra_str("chatLogin");
         if c.is_empty() { self.info.login.clone() } else { c }
     }
+    #[allow(dead_code)] // ainda sem uso na interface
     pub fn status(&self) -> String {
         self.info.extra_str("status")
     }
@@ -309,9 +311,8 @@ pub fn job<T: Send + 'static>(
 }
 
 impl App {
-    pub fn new(
-        chat_sink: telespec_core::chat::ChatSink,
-    ) -> App {
+    /// `chat_sink(plataforma)`: para onde cada chat (twitch/kick/youtube) manda os eventos.
+    pub fn new(chat_sink: impl Fn(&'static str) -> telespec_core::chat::ChatSink) -> App {
         let cfg = Config::load();
         let cid = cfg.str("client_id");
         let api = if cid.is_empty() { None } else { Some(telespec_twitch::helix::Twitch::new(&cid)) };
@@ -332,10 +333,10 @@ impl App {
             dirty: Dirty::all(),
             api,
             proxy: Arc::new(telespec_twitch::adproxy::AdBlockProxy::new().unwrap_or_else(|e| panic!("proxy local: {e}"))),
-            chat: telespec_twitch::chat::TwitchChat::new(chat_sink.clone()),
-            kick_chat: telespec_kick::chat::KickChat::new(chat_sink.clone(), kick_auth.clone()),
+            chat: telespec_twitch::chat::TwitchChat::new(chat_sink("twitch")),
+            kick_chat: telespec_kick::chat::KickChat::new(chat_sink("kick"), kick_auth.clone()),
             kick_auth,
-            yt_chat: telespec_youtube::chat::YouTubeChat::new(chat_sink, yt_auth.clone(), yt_web.clone()),
+            yt_chat: telespec_youtube::chat::YouTubeChat::new(chat_sink("youtube"), yt_auth.clone(), yt_web.clone()),
             yt_auth,
             yt_web,
             ytbridge: Arc::new(telespec_youtube::dash::DashBridge::new().unwrap_or_else(|e| panic!("ponte DASH local: {e}"))),
@@ -409,6 +410,7 @@ impl App {
         self.dirty.toasts.push(msg.into());
     }
 
+    #[allow(dead_code)] // ainda sem uso na interface
     fn set_error(&mut self, msg: String) {
         self.error = msg;
         self.loading = false;

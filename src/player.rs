@@ -142,10 +142,12 @@ impl Player {
         self.mpv.set("pause", if self.paused { "no" } else { "yes" });
     }
 
+    #[allow(dead_code)] // ainda sem uso na interface
     pub fn set_paused(&self, p: bool) {
         self.mpv.set("pause", if p { "yes" } else { "no" });
     }
 
+    #[allow(dead_code)] // ainda sem uso na interface
     pub fn toggle_mute(&self) {
         self.set_muted(!self.muted);
     }
