@@ -610,7 +610,7 @@ mod tests {
 
     #[test]
     fn chave_publica() {
-        assert_eq!(hex::encode(PUBLIC_KEY), "d8c0cf497a4197d7a604db629571d82ff1793882ffec8b99a5181f6832b50b4d");
+        assert_eq!(hex::encode(PUBLIC_KEY), "a7f255f89bbdf551d442c422410cd7b2cbc776ce81fca3c6ff21cc543b06c82f");
         assert!(ed25519_dalek::VerifyingKey::from_bytes(&PUBLIC_KEY).is_ok());
     }
 
