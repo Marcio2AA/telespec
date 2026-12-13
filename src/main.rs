@@ -87,6 +87,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     log::info!("TeleSpec {} iniciando", telespec_system::updater::current_version());
     // o vídeo precisa de OpenGL: força o femtovg sobre o winit
     slint::BackendSelector::new().backend_name("winit".into()).renderer_name("femtovg".into()).select()?;
+    // identidade da janela no Linux (app_id do Wayland / WM_CLASS do X11): casa com telespec.desktop,
+    // senão o painel adivinha o atalho e o ícone (e pode pegar o de outro app)
+    #[cfg(all(unix, not(target_os = "macos")))]
+    slint::set_xdg_app_id("telespec")?;
 
     let w = AppWindow::new()?;
     app::install(app::App::new(bridge::chat_sink));
