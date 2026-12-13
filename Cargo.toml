@@ -27,7 +27,8 @@ telespec-core = { path = "crates/core" }
 telespec-twitch = { path = "crates/twitch" }
 telespec-kick = { path = "crates/kick" }
 telespec-youtube = { path = "crates/youtube" }
-telespec-system = { path = "crates/system" }
+# sem a janela "Seguir no site" (wry/WebKitGTK): o app abre o navegador padrão
+telespec-system = { path = "crates/system", default-features = false }
 telespec-ui = { path = "crates/ui" }
 
 [package]

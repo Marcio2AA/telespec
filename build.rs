@@ -7,13 +7,13 @@ fn main() {
     }
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if os == "macos" {
-        // Homebrew; no .app as bibliotecas ficam em Contents/Frameworks
+        // Homebrew; o caminho para Contents/Frameworks quem grava é o dylibbundler (o dyld do
+        // macOS 15 recusa o binário se o mesmo LC_RPATH aparecer duas vezes)
         for d in ["/opt/homebrew/lib", "/usr/local/lib"] {
             if std::path::Path::new(d).exists() {
                 println!("cargo:rustc-link-search=native={d}");
             }
         }
-        println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
     }
     #[cfg(windows)]
     {
