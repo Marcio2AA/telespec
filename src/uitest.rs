@@ -635,6 +635,143 @@ fn atualizador(s: &mut B) {
         .wait("instalação (o app deveria fechar antes)", 60000, |_| false);
 }
 
+/// Nome do canal da conta conectada (Twitch: login do Helix; Kick: usuário salvo no login).
+fn own(platform: &str) -> String {
+    crate::app::peek(|a| match platform {
+        "kick" => a.kick_auth.user().name.to_lowercase(),
+        _ => a
+            .api
+            .as_ref()
+            .and_then(|x| x.user())
+            .and_then(|u| u["login"].as_str().map(str::to_string))
+            .unwrap_or_default(),
+    })
+    .unwrap_or_default()
+}
+
+fn has_line(w: &AppWindow, text: &str) -> bool {
+    b(w).get_chat_lines().iter().any(|l| {
+        l.text.contains(text) || l.parts.iter().map(|p| p.text.to_string()).collect::<Vec<_>>().join(" ").contains(text)
+    })
+}
+
+/// Manda "teste" no chat do próprio canal da Twitch e da Kick (pedido do usuário).
+fn chat(s: &mut B) {
+    s.wait("Twitch conectada", 30000, |w| b(w).get_logged_in())
+        .wait("Kick conectada", 30000, |w| b(w).get_kick_logged_in());
+    let plats: Vec<&'static str> = match std::env::var("TELESPEC_UITEST_CHAT").as_deref() {
+        Ok("kick") => vec!["kick"],
+        Ok("twitch") => vec!["twitch"],
+        _ => vec!["twitch", "kick"],
+    };
+    for plat in plats {
+        s.act(format!("abrir o próprio canal ({plat})"), move |w| {
+            let login = own(plat);
+            if login.is_empty() {
+                return Err("sem o nome da conta".into());
+            }
+            println!("UITEST   canal: {plat}:{login}");
+            b(w).invoke_stop();
+            b(w).invoke_play(telespec_ui::Item { platform: plat.into(), login: login.into(), ..Default::default() });
+            w.global::<Nav>().set_page("player".into());
+            Ok(())
+        })
+        .wait(format!("chat {plat} pode enviar"), 30000, |w| {
+            let s = focus_slot(w);
+            s.active && s.chat_connected && s.chat_can_send
+        })
+        .sleep(3000)
+        .act(format!("enviar “teste” ({plat})"), |w| {
+            b(w).invoke_send_chat(b(w).get_focus_index(), "teste".into());
+            Ok(())
+        })
+        .wait(format!("“teste” apareceu no chat ({plat})"), 20000, |w| has_line(w, "teste"))
+        .act("últimas linhas do chat", |w| {
+            let m = b(w).get_chat_lines();
+            for l in m.iter().skip(m.row_count().saturating_sub(4)) {
+                let parts: Vec<String> = l.parts.iter().map(|p| p.text.to_string()).collect();
+                println!("UITEST   chat> {}: {}{}", l.name, l.text, parts.join(" "));
+            }
+            Ok(())
+        })
+        .sleep(1500)
+        .shot(if plat == "kick" { "chat-kick" } else { "chat-twitch" });
+    }
+    s.act("fechar", |w| {
+        b(w).invoke_stop();
+        Ok(())
+    });
+}
+
+/// Navegação da Twitch com a conta (devolve o filtro de idioma que estava).
+fn twitch(s: &mut B) {
+    thread_local!(static LANG: RefCell<String> = const { RefCell::new(String::new()) });
+    s.wait("Twitch conectada", 30000, |w| b(w).get_logged_in())
+        .act("plataforma Twitch", |w| {
+            LANG.with(|l| *l.borrow_mut() = b(w).get_browse_language().to_string());
+            b(w).invoke_set_platform("twitch".into());
+            Ok(())
+        })
+        .click("Seguindo")
+        .wait("seguidos da Twitch", 30000, |w| b(w).get_browse_kind() == "followed" && !b(w).get_loading())
+        .wait("barra lateral com canais seguidos", 30000, |w| b(w).get_sidebar_channels().row_count() > 0)
+        .sleep(2500)
+        .shot("twitch-seguindo")
+        .click("Em alta")
+        .wait("Em alta da Twitch", 20000, |w| browse_ready(w) && row(b(w).get_browse(), 0).is_ok_and(|i| i.platform == "twitch"))
+        .sleep(2500)
+        .shot("twitch-em-alta")
+        .act("idioma: inglês", |w| {
+            b(w).invoke_set_browse_language("en".into());
+            Ok(())
+        })
+        .wait("Em alta em inglês", 20000, |w| {
+            browse_ready(w) && b(w).get_browse_language() == "en" && row(b(w).get_browse(), 0).is_ok_and(|i| i.language == "en")
+        })
+        .act("idioma de volta ao que estava", |w| {
+            let l = LANG.with(|l| l.borrow().clone());
+            b(w).invoke_set_browse_language(l.into());
+            Ok(())
+        })
+        .click("Categorias")
+        .wait("categorias da Twitch", 20000, |w| b(w).get_browse_kind() == "categories" && browse_ready(w))
+        .sleep(2500)
+        .shot("twitch-categorias")
+        .act("abrir a 1ª categoria (clique no cartão)", |w| {
+            let name = row(b(w).get_browse(), 0)?.name;
+            let e = find(w, &name).ok_or(format!("cartão “{name}” não está na tela"))?;
+            click_el(w, &e);
+            Ok(())
+        })
+        .wait("lives da categoria", 20000, |w| b(w).get_browse_kind() == "streams" && b(w).get_browse_game_id() != "" && browse_ready(w))
+        .sleep(2000)
+        .shot("twitch-categoria-aberta")
+        .act("focar a busca", focus_search)
+        .typ("gaules")
+        .key(Key::Return, "Enter")
+        .wait("busca na Twitch", 20000, |w| b(w).get_browse_kind() == "search" && !b(w).get_loading())
+        .check("busca achou canais e categorias", |w| b(w).get_search_channels().row_count() > 0)
+        .sleep(2000)
+        .shot("twitch-busca")
+        .act("tocar a 1ª live de quem você segue", |w| {
+            let it = b(w).get_followed_live().iter().find(|i| i.platform == "twitch").ok_or("nenhum seguido ao vivo na Twitch")?;
+            b(w).invoke_play(it);
+            w.global::<Nav>().set_page("player".into());
+            Ok(())
+        })
+        .wait("tocando", 30000, |w| {
+            let s = focus_slot(w);
+            s.active && !s.idle && s.video_frame.size().width > 0
+        })
+        .sleep(4000)
+        .check("chat da Twitch com mensagens", |w| b(w).get_chat_lines().row_count() > 0)
+        .shot("twitch-player")
+        .act("fechar", |w| {
+            b(w).invoke_stop();
+            Ok(())
+        });
+}
+
 // ------------------------------------------------------------------ execução
 pub fn start(w: &AppWindow) -> Option<slint::Timer> {
     let name = std::env::var("TELESPEC_UITEST").ok()?;
@@ -645,6 +782,8 @@ pub fn start(w: &AppWindow) -> Option<slint::Timer> {
         "dialogos" => dialogos(&mut s),
         "contas" => contas(&mut s),
         "atualizador" => atualizador(&mut s),
+        "chat" => chat(&mut s),
+        "twitch" => twitch(&mut s),
         _ => {
             println!("UITEST roteiro desconhecido: {name}");
             return None;

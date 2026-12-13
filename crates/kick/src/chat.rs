@@ -469,12 +469,17 @@ impl ChatClient for KickChat {
             return;
         }
         if uid.is_empty() {
+            log::info!("envio na Kick: canal {slug} ainda sem o id do dono");
             self.system(&slug, "Ainda carregando o canal; tente de novo em instantes.");
             return;
         }
         let (auth, sink) = (self.auth.clone(), self.sink.clone());
         std::thread::spawn(move || {
-            if let Err(e) = auth.send_chat(&uid, &text) {
+            let r = auth.send_chat(&uid, &text);
+            if r.is_ok() {
+                log::info!("envio na Kick: aceito (canal {slug}, dono {uid})");
+            }
+            if let Err(e) = r {
                 log::info!("envio na Kick: {e}");
                 sink(ChatEvent::SendFailed { room: slug, error: e });
                 sink(ChatEvent::ConnectedChanged); // o login pode ter caído

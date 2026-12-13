@@ -576,13 +576,29 @@ impl App {
         job(
             move || {
                 let data = telespec_kick::api::channel(&login)?;
-                let variants: Vec<Variant> = telespec_kick::api::variants(&data)?.into_iter().map(Variant::from).collect();
+                // fora do ar não há vídeo, mas o chat funciona: os dados do canal vêm sempre
+                let variants = telespec_kick::api::variants(&data).map(|v| v.into_iter().map(Variant::from).collect::<Vec<Variant>>());
                 Ok((telespec_kick::api::channel_info(&data), variants))
             },
             move |a, (ch, variants)| {
                 if a.slots[i].seq != seq {
                     return;
                 }
+                let variants = match variants {
+                    Ok(v) => v,
+                    Err(msg) => {
+                        let login = a.slots[i].info.login.clone();
+                        a.kick_chat.set_room(&login, &ch.extra_str("chatroomId"), &ch.extra_str("channelId"), &ch.user_id);
+                        let s = &mut a.slots[i];
+                        s.info.name = ch.name.clone();
+                        if s.info.avatar.is_empty() {
+                            s.info.avatar = ch.avatar.clone();
+                        }
+                        s.set_status(&cap(&msg));
+                        a.slot_changed(i);
+                        return;
+                    }
+                };
                 let want = if quality_group.is_empty() { a.cfg.str("quality") } else { quality_group };
                 let idx = variants.iter().position(|v| v.group == want).unwrap_or(0);
                 let s = &mut a.slots[i];
@@ -595,7 +611,7 @@ impl App {
                     s.info.avatar = ch.avatar.clone();
                 }
                 let login = s.info.login.clone();
-                a.kick_chat.set_room(&login, &ch.extra_str("chatroomId"), &ch.extra_str("channelId"), &ch.extra_str("userId"));
+                a.kick_chat.set_room(&login, &ch.extra_str("chatroomId"), &ch.extra_str("channelId"), &ch.user_id);
                 a.start_quality(i, idx);
             },
             move |a, msg| {

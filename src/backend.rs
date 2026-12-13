@@ -1015,12 +1015,17 @@ impl App {
                 a.dirty.followed = true;
                 if a.browse_kind == "followed" {
                     a.browse = a.live_of_platform();
+                    a.loading = false;
                     a.dirty.browse = true;
                 }
                 a.refresh_finished();
             },
             |a, msg| {
                 log::info!("atualizar seguidos: {msg}");
+                if a.browse_kind == "followed" && a.loading {
+                    a.loading = false;
+                    a.dirty.browse = true;
+                }
                 a.refresh_finished();
             },
         );
@@ -1212,7 +1217,8 @@ impl App {
         .into();
         self.browse_kind = "followed".into();
         self.browse = self.live_of_platform();
-        self.loading = false;
+        // seguidos ainda chegando (ex.: logo ao abrir): "carregando" em vez de "ninguém ao vivo"
+        self.loading = self.browse.is_empty() && self.is_refreshing();
         self.dirty.browse = true;
     }
 
