@@ -1789,7 +1789,15 @@ pub struct YtSubsSource {
 impl YtSubsSource {
     fn capture(a: &App) -> YtSubsSource {
         YtSubsSource {
-            src: if a.yt_auth.logged_in() { "oauth".into() } else if a.yt_web.active() { "web".into() } else { String::new() },
+            // a conta/canal entram na chave do cache: uma leitura que termine DEPOIS de trocar de
+            // conta não pode ser aproveitada para a conta nova
+            src: if a.yt_auth.logged_in() {
+                "oauth".into()
+            } else if a.yt_web.active() {
+                format!("web:{}:{}", a.yt_web.authuser(), a.yt_web.page_id())
+            } else {
+                String::new()
+            },
             cached: a.yt_subs.clone(),
             cached_src: a.yt_subs_src_get(),
             at: a.yt_subs_at_get(),
@@ -1805,6 +1813,7 @@ impl YtSubsSource {
             return Ok((self.cached.clone(), false));
         }
         let subs = if self.src == "oauth" { self.auth.subscriptions()? } else { self.web.subscriptions()? };
+        log::info!("inscrições do YouTube lidas de novo ({}): {} canais", self.src, subs.len());
         Ok((subs, true))
     }
 }

@@ -27,8 +27,9 @@ use telespec_core::Res;
 
 /// Repositório público de onde o app se atualiza.
 pub const REPO: &str = "Marcio2AA/telespec-releases";
-/// Chave pública Ed25519 que assina os manifestos (a mesma do Palco).
-pub const PUBLIC_KEY: [u8; 32] = hex_key("d8c0cf497a4197d7a604db629571d82ff1793882ffec8b99a5181f6832b50b4d");
+/// Chave pública Ed25519 que assina os manifestos (própria do TeleSpec; a privada fica em
+/// ~/.local/share/telespec-assinatura e no segredo TELESPEC_UPDATE_KEY do repositório).
+pub const PUBLIC_KEY: [u8; 32] = hex_key("a7f255f89bbdf551d442c422410cd7b2cbc776ce81fca3c6ff21cc543b06c82f");
 /// Nome do manifesto nas releases.
 pub const MANIFEST: &str = "telespec-update.json";
 /// Intervalo entre checagens automáticas.

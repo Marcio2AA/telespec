@@ -262,7 +262,13 @@ fn ui_item(it: &Item, k: &Keys) -> ui::Item {
         title: s(&it.title),
         game: s(&it.game),
         game_id: s(&it.game_id),
-        viewers: if it.extra.get("viewers").is_some_and(|v| v.is_null()) { -1 } else { it.viewers as i32 },
+        viewers: if it.extra.get("viewers").is_some_and(|v| v.is_null())
+            || it.extra.get("viewersUnknown").and_then(|v| v.as_bool()).unwrap_or(false)
+        {
+            -1
+        } else {
+            it.viewers as i32
+        },
         thumb: img(&it.thumb),
         avatar: img(&it.avatar),
         live: it.live,
@@ -495,9 +501,8 @@ impl Ui {
         b.set_current(cur);
     }
 
-    fn slot_data(&mut self, a: &App, i: usize, pos: i32) -> ui::SlotData {
+    fn slot_data(&mut self, a: &App, i: usize, pos: i32, k: &Keys) -> ui::SlotData {
         let sl = &a.slots[i];
-        let k = Keys { open: HashSet::new(), fav: HashSet::new(), acct: HashSet::new(), pending: HashSet::new() };
         let labels: Vec<String> = sl.variants.iter().map(|v| app::quality_label(&v.name)).collect();
         if self.qualities[i].0 != labels {
             let m: Vec<SharedString> = labels.iter().map(|l| s(l)).collect();
@@ -510,7 +515,7 @@ impl Ui {
             used: sl.used,
             active: sl.active(),
             pos,
-            info: ui_item(&sl.info, &k),
+            info: ui_item(&sl.info, k),
             qualities: self.qualities[i].1.clone(),
             quality: sl.quality as i32,
             url: s(&sl.url),
@@ -533,10 +538,11 @@ impl Ui {
 
     fn sync_slots(&mut self, _w: &ui::AppWindow, a: &App) {
         let pos = positions(a);
+        let k = Keys::of(a);
         let rows: Vec<ui::SlotData> = (0..MAX_STREAMS)
             .map(|i| {
                 let p = pos.iter().position(|&x| x == i).map(|p| p as i32).unwrap_or(-1);
-                self.slot_data(a, i, p)
+                self.slot_data(a, i, p, &k)
             })
             .collect();
         update_model(&self.m.slots, rows);

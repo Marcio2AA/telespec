@@ -6,6 +6,8 @@ mod bridge;
 mod images;
 mod mpv;
 mod player;
+#[cfg(feature = "uitest")]
+mod uitest;
 mod variant;
 mod video;
 
@@ -72,6 +74,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app::with_app(|a| a.startup());
     let _timers = bridge::start_timers();
     debug_hooks(&w);
+    #[cfg(feature = "uitest")]
+    let _uitest = uitest::start(&w);
 
     w.window().on_close_requested(|| {
         bridge::shutdown();
