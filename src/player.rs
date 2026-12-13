@@ -46,6 +46,16 @@ pub struct Player {
 }
 
 impl Player {
+
+    /// `loadfile` com opções: o mpv 0.38 ganhou o argumento de índice antes das opções; o 0.37
+    /// (Ubuntu 24.04, o do AppImage) só entende `loadfile <url> <modo> <opções>`.
+    fn loadfile(&self, url: &str, opts: &str) {
+        if self.mpv.has_index_arg() {
+            self.mpv.command(&["loadfile", url, "replace", "-1", opts]);
+        } else {
+            self.mpv.command(&["loadfile", url, "replace", opts]);
+        }
+    }
     pub fn new(id: usize, volume: i64) -> Result<Self, String> {
         Ok(Player {
             mpv: mpv::Player::new(id, volume as f64)?,
@@ -101,7 +111,7 @@ impl Player {
                 self.duration = 0.0;
             }
             self.vod = vod.to_string();
-            self.mpv.command(&["loadfile", u, "replace", "-1", &opts.join(",")]);
+            self.loadfile(u, &opts.join(","));
             return;
         }
         self.vod.clear();
@@ -117,7 +127,7 @@ impl Player {
         }
         let br = if !bitrate.is_empty() && bitrate.chars().all(|c| c.is_ascii_digit()) { bitrate } else { "max" };
         opts.push(format!("hls-bitrate={br}"));
-        self.mpv.command(&["loadfile", u, "replace", "-1", &opts.join(",")]);
+        self.loadfile(u, &opts.join(","));
     }
 
     /// Vai para o segundo `secs` (vídeos gravados).

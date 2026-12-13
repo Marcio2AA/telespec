@@ -66,6 +66,7 @@ RUN
 chmod +x "$APPDIR/AppRun"
 rm -f "$APPDIR"/*.desktop "$APPDIR"/*.svg "$APPDIR"/*.png "$APPDIR/.DirIcon"
 cp "$ROOT/packaging/telespec.desktop" "$ROOT/packaging/telespec.svg" "$APPDIR/"
+rsvg-convert -w 256 -h 256 "$ROOT/packaging/telespec.svg" -o "$APPDIR/.DirIcon"
 mkdir -p "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
 cp "$ROOT/packaging/telespec.desktop" "$APPDIR/usr/share/applications/"
 cp "$ROOT/packaging/telespec.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/"

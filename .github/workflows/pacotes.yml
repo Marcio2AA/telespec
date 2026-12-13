@@ -84,7 +84,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libmpv-dev libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-0 \
-            xvfb xauth libgl1-mesa-dri libegl1 libopengl0 file
+            xvfb xauth libgl1-mesa-dri libegl1 libopengl0 file librsvg2-bin
       - name: build
         run: packaging/appimage/build.sh
       - name: teste (abre o app e toca uma live)

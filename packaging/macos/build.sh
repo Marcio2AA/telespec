@@ -56,6 +56,16 @@ PLIST
 # libmpv e dependências para dentro do .app
 dylibbundler -od -b -x "$APP/Contents/MacOS/TeleSpec" -d "$APP/Contents/Frameworks" \
   -p @executable_path/../Frameworks/ -s "$(brew --prefix)/lib"
+# o dyld do macOS 15 recusa binário com o mesmo LC_RPATH repetido: deixa uma cópia de cada
+dedup_rpath() {
+  otool -l "$1" | awk '/cmd LC_RPATH/{getline; getline; print $2}' | sort | uniq -d | while read -r rp; do
+    while [ "$(otool -l "$1" | awk '/cmd LC_RPATH/{getline; getline; print $2}' | grep -cxF "$rp")" -gt 1 ]; do
+      install_name_tool -delete_rpath "$rp" "$1"
+    done
+  done
+}
+for f in "$APP/Contents/MacOS/TeleSpec" "$APP"/Contents/Frameworks/*.dylib; do dedup_rpath "$f"; done
+echo "LC_RPATH do TeleSpec:"; otool -l "$APP/Contents/MacOS/TeleSpec" | awk '/cmd LC_RPATH/{getline; getline; print "  " $2}'
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP" && echo "assinatura ad-hoc ok"
 

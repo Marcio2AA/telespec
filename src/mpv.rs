@@ -94,6 +94,7 @@ const RENDER_UPDATE_FRAME: u64 = 1;
 const GL_RGBA8: c_int = 0x8058;
 
 unsafe extern "C" {
+    fn mpv_client_api_version() -> std::os::raw::c_ulong;
     fn mpv_create() -> *mut MpvHandle;
     fn mpv_initialize(h: *mut MpvHandle) -> c_int;
     fn mpv_terminate_destroy(h: *mut MpvHandle);
@@ -322,6 +323,12 @@ impl Player {
             unsafe { mpv_render_context_free(self.rctx) };
             self.rctx = ptr::null_mut();
         }
+    }
+
+    /// O `loadfile` aceita o argumento de índice (mpv 0.38+, API do cliente 2.3+)?
+    pub fn has_index_arg(&self) -> bool {
+        let v = unsafe { mpv_client_api_version() } as u64;
+        v >= (2 << 16) | 3
     }
 
     pub fn command(&self, args: &[&str]) {

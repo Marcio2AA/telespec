@@ -6,6 +6,6 @@ Comment=Lives da Twitch, da Kick e do YouTube num player nativo
 Exec=telespec
 Icon=telespec
 Terminal=false
-Categories=AudioVideo;Video;Player;Network;
+Categories=AudioVideo;Video;Player;
 Keywords=twitch;kick;youtube;live;stream;
 StartupWMClass=telespec
