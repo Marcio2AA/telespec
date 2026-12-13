@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=TeleSpec
+GenericName=Player de lives
+Comment=Lives da Twitch, da Kick e do YouTube num player nativo
+Exec=telespec
+Icon=telespec
+Terminal=false
+Categories=AudioVideo;Video;Player;Network;
+Keywords=twitch;kick;youtube;live;stream;
+StartupWMClass=telespec

@@ -54,13 +54,16 @@ telespec-system.workspace = true
 telespec-ui.workspace = true
 
 i-slint-backend-testing = { version = "=1.19.1", optional = true }
-image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [features]
 # roteiros de teste da interface (src/uitest.rs); compile com SLINT_EMIT_DEBUG_INFO=1
-uitest = ["dep:i-slint-backend-testing", "dep:image"]
+uitest = ["dep:i-slint-backend-testing"]
 
 [build-dependencies]
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 lto = "thin"

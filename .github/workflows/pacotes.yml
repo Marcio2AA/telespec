@@ -1,0 +1,234 @@
+name: Pacotes
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      so:
+        description: 'Só uma plataforma (teste): arch, appimage, windows ou macos; vazio = todas'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: never
+  TELESPEC_KICK_CLIENT_ID: ${{ secrets.TELESPEC_KICK_CLIENT_ID }}
+  TELESPEC_KICK_CLIENT_SECRET: ${{ secrets.TELESPEC_KICK_CLIENT_SECRET }}
+
+jobs:
+  # Tag: os pacotes vão direto para um rascunho da release (assets de release não contam na cota
+  # de armazenamento do Actions). Sem tag (teste manual) ficam como artefatos de 1 dia.
+  prepara:
+    name: Rascunho da release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: cria o rascunho (se ainda não existir)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "TeleSpec $GITHUB_REF_NAME" --notes "(publicando…)"
+
+  arch:
+    name: Arch Linux
+    needs: prepara
+    if: ${{ !cancelled() && needs.prepara.result != 'failure' && (inputs.so == '' || inputs.so == 'arch') }}
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: dependências
+        run: pacman -Syu --noconfirm --needed base-devel git rust mpv fontconfig libxkbcommon wayland libglvnd yt-dlp github-cli
+      - uses: actions/checkout@v4
+      - name: makepkg
+        run: |
+          git config --global --add safe.directory "$PWD"
+          VER=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
+          git archive --prefix="telespec-$VER/" -o "packaging/arch/telespec-$VER.tar.gz" HEAD
+          useradd -m builder
+          chown -R builder packaging/arch
+          runuser -u builder -- env TELESPEC_KICK_CLIENT_ID="$TELESPEC_KICK_CLIENT_ID" \
+            TELESPEC_KICK_CLIENT_SECRET="$TELESPEC_KICK_CLIENT_SECRET" \
+            sh -c "cd packaging/arch && makepkg --noconfirm"
+      - name: instala e confere
+        run: |
+          pacman -U --noconfirm packaging/arch/*.pkg.tar.zst
+          pacman -Ql telespec
+          ldd /usr/bin/telespec | grep -E "mpv|not found"
+          ! ldd /usr/bin/telespec | grep -q "not found"
+      - name: envia para o rascunho da release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" packaging/arch/*.pkg.tar.zst --clobber -R "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        continue-on-error: true
+        with:
+          name: arch
+          retention-days: 1
+          path: packaging/arch/*.pkg.tar.zst
+
+  appimage:
+    name: AppImage
+    needs: prepara
+    if: ${{ !cancelled() && needs.prepara.result != 'failure' && (inputs.so == '' || inputs.so == 'appimage') }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: dependências
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmpv-dev libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            xvfb xauth libgl1-mesa-dri libegl1 libopengl0 file
+      - name: build
+        run: packaging/appimage/build.sh
+      - name: teste (abre o app e toca uma live)
+        run: |
+          # tira do sistema o que o AppImage embute, para provar que ele não depende disso
+          sudo rm -f /usr/lib/x86_64-linux-gnu/libmpv.so* /usr/lib/x86_64-linux-gnu/libjack.so* \
+                     /usr/lib/x86_64-linux-gnu/libusb-1.0.so* /usr/lib/x86_64-linux-gnu/libva*.so* \
+                     /usr/lib/x86_64-linux-gnu/libvdpau.so*
+          packaging/appimage/smoke.sh build/TeleSpec-*-x86_64.AppImage build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: appimage-teste
+          retention-days: 7
+          path: |
+            build/appimage-smoke.png
+            build/appimage-smoke.log
+            build/appimage-smoke.out
+      - name: envia para o rascunho da release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" build/TeleSpec-*-x86_64.AppImage --clobber -R "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        continue-on-error: true
+        with:
+          name: appimage
+          retention-days: 1
+          path: build/TeleSpec-*-x86_64.AppImage
+
+  windows:
+    name: Windows
+    needs: prepara
+    if: ${{ !cancelled() && needs.prepara.result != 'failure' && (inputs.so == '' || inputs.so == 'windows') }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: build (cargo + Inno Setup + zip)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: packaging/windows/build.ps1
+      - name: teste (instala, abre o app e toca uma live)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: packaging/windows/smoke.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: windows-teste
+          retention-days: 7
+          path: |
+            build/windows-smoke.png
+            build/windows-smoke.log
+            build/windows-smoke.err
+      - name: envia para o rascunho da release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" build/TeleSpec-*-instalador.exe build/TeleSpec-*-portatil.zip --clobber -R "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        continue-on-error: true
+        with:
+          name: windows
+          retention-days: 1
+          path: |
+            build/TeleSpec-*-instalador.exe
+            build/TeleSpec-*-portatil.zip
+
+  macos:
+    name: macOS
+    needs: prepara
+    if: ${{ !cancelled() && needs.prepara.result != 'failure' && (inputs.so == '' || inputs.so == 'macos') }}
+    runs-on: macos-15   # Apple Silicon
+    steps:
+      - uses: actions/checkout@v4
+      - name: build (cargo + .app + .dmg)
+        run: packaging/macos/build.sh
+      - name: teste (abre o app e toca uma live)
+        run: packaging/macos/smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: macos-teste
+          retention-days: 7
+          path: |
+            build/macos-smoke.png
+            build/macos-smoke.log
+            build/macos-smoke.out
+      - name: envia para o rascunho da release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" build/TeleSpec-*-macos-*.dmg --clobber -R "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        continue-on-error: true
+        with:
+          name: macos
+          retention-days: 1
+          path: build/TeleSpec-*-macos-*.dmg
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [arch, appimage, windows, macos]
+    runs-on: ubuntu-latest
+    env:
+      NOTAS: "Pacote do Arch Linux (.pkg.tar.zst), AppImage (qualquer distro com glibc 2.39+), Windows 10/11 64 bits (instalador .exe ou zip portátil) e macOS 15+ com Apple Silicon (.dmg; na 1ª vez: botão direito no app → Abrir). O TeleSpec instalado pelo .exe, .dmg, AppImage ou pacote do Arch se atualiza sozinho."
+    steps:
+      - uses: actions/checkout@v4
+      - name: baixa os pacotes do rascunho
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -D dist/pacotes
+      - name: manifesto assinado das atualizações automáticas
+        env:
+          TELESPEC_UPDATE_KEY: ${{ secrets.TELESPEC_UPDATE_KEY }}
+        run: |
+          python3 -m pip install --quiet cryptography
+          python3 packaging/manifesto.py "$GITHUB_REF_NAME" dist dist/update
+      - name: publica a release (repositório privado)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls -R dist
+          gh release upload "$GITHUB_REF_NAME" dist/update/* --clobber -R "$GITHUB_REPOSITORY"
+          gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft=false --latest \
+            --title "TeleSpec $GITHUB_REF_NAME" --notes "$NOTAS"
+      - name: publica a release pública (Marcio2AA/telespec-releases, de onde o app se atualiza)
+        env:
+          GH_TOKEN: ${{ secrets.TELESPEC_RELEASES_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::warning::sem TELESPEC_RELEASES_TOKEN: publique a release pública à mão"; exit 0; fi
+          gh release create "$GITHUB_REF_NAME" dist/*/* -R Marcio2AA/telespec-releases \
+            --title "TeleSpec $GITHUB_REF_NAME" --notes "$NOTAS"

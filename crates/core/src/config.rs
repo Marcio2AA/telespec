@@ -12,17 +12,29 @@ pub fn dir() -> PathBuf {
     base_config().join("telespec")
 }
 
+/// Pasta das configurações: ~/.config (Linux e macOS, como o Palco) ou %APPDATA% (Windows).
 fn base_config() -> PathBuf {
+    if cfg!(windows) {
+        return std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| home().join("AppData").join("Roaming"));
+    }
     std::env::var("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| home().join(".config"))
 }
 
 pub fn home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()))
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(var).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
 }
 
+/// Cache e log: ~/.cache/telespec ou %LOCALAPPDATA%\telespec (Windows).
 pub fn cache_dir() -> PathBuf {
+    if cfg!(windows) {
+        return std::env::var("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| home().join("AppData").join("Local"))
+            .join("telespec");
+    }
     std::env::var("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| home().join(".cache"))

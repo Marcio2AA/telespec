@@ -1412,9 +1412,17 @@ fn cookie_file(cookies: &BTreeMap<String, String>) -> Res<std::path::PathBuf> {
     Err("não deu para criar o arquivo de cookies".into())
 }
 
-/// Caminho do yt-dlp (TELESPEC_YTDLP ou o do PATH).
+/// Caminho do yt-dlp: TELESPEC_YTDLP, o que vem junto do app (pacotes do Windows, macOS e
+/// AppImage levam o yt-dlp ao lado do executável) ou o do PATH.
 pub fn ytdlp_bin() -> String {
-    std::env::var("TELESPEC_YTDLP").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "yt-dlp".into())
+    if let Some(p) = std::env::var("TELESPEC_YTDLP").ok().filter(|s| !s.is_empty()) {
+        return p;
+    }
+    let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
+    if let Some(p) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(name))).filter(|p| p.is_file()) {
+        return p.to_string_lossy().into_owned();
+    }
+    "yt-dlp".into()
 }
 
 fn ydl_extract1(url: &str, live_from_start: bool, process: bool, cookies: bool) -> Res<Value> {
