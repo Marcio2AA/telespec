@@ -1478,7 +1478,7 @@ fn pot_active() -> bool {
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
         let child = cmd
-            .args(["run", "--allow-env", "--allow-net", "--allow-ffi=.", "--allow-read=.", "../src/main.ts"])
+            .args(["run", "--no-lock", "--allow-env", "--allow-net", "--allow-ffi=.", "--allow-read=.", "../src/main.ts"])
             .current_dir(d.join("server/node_modules"))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
