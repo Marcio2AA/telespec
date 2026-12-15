@@ -94,12 +94,14 @@ impl Player {
     pub fn load(&mut self, url: &str) {
         // o crate do YouTube marca a variante do master com a marca antiga do Palco
         let url = &url.replace("#palco-hls-bitrate=", "#ts-hls-bitrate=");
+        // o "pause=no" também vai nas opções do loadfile: se o vídeo anterior parou no fim
+        // (keep-open), o mpv volta a pausar antes de abrir o novo e ele não tocava sozinho
         self.mpv.set("pause", "no");
         self.cpu_warned = false;
         if let Some((u, rest)) = url.split_once("#ts-vod=") {
             let (vod, audio) = rest.split_once("#ts-audio=").unwrap_or((rest, ""));
             // no fim fica parado no último quadro; sem cache (só as lives usam)
-            let mut opts = vec!["keep-open=yes".to_string(), "cache=no".to_string()];
+            let mut opts = vec!["pause=no".to_string(), "keep-open=yes".to_string(), "cache=no".to_string()];
             self.want_audio = !audio.is_empty();
             if !audio.is_empty() {
                 opts.push(format!("audio-file={}", quote(audio)));
@@ -121,7 +123,7 @@ impl Player {
         let (u, start) = url.split_once("#ts-live-start=").unwrap_or((url, ""));
         let (u, bitrate) = u.split_once("#ts-hls-bitrate=").unwrap_or((u, ""));
         let start = start.split('#').next().unwrap_or("");
-        let mut opts = vec!["cache=yes".to_string()]; // live: sem cache a Twitch trava (medido)
+        let mut opts = vec!["pause=no".to_string(), "cache=yes".to_string()]; // live: sem cache a Twitch trava (medido)
         if !start.is_empty() && start.chars().all(|c| c.is_ascii_digit()) {
             opts.push(format!("demuxer-lavf-o={}", quote(&format!("live_start_index=-{start}"))));
         }

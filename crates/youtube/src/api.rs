@@ -1172,8 +1172,32 @@ fn tab_items(container: &Value, ch: &Item) -> (Vec<Item>, String) {
 
 // ---------------------------------------------------------------- Início e Histórico (conta)
 
-/// Feeds da conta: "home" (Início) e "history" (Histórico).
-pub const FEEDS: [(&str, &str); 2] = [("home", "FEwhat_to_watch"), ("history", "FEhistory")];
+/// Feeds da conta: "home" (Início), "history" (Histórico) e "later" (Assistir mais tarde).
+pub const FEEDS: [(&str, &str); 3] = [("home", "FEwhat_to_watch"), ("history", "FEhistory"), ("later", "VLWL")];
+
+/// playlistVideoRenderer (formato antigo das playlists, como a "Assistir mais tarde").
+fn playlist_item(v: &Value) -> Option<Item> {
+    let vid = vs(&v["videoId"]);
+    if vid.is_empty() {
+        return None;
+    }
+    let owner = v["shortBylineText"]["runs"].as_array().and_then(|a| a.first()).unwrap_or(&NULL);
+    let cid = vs(&owner["navigationEndpoint"]["browseEndpoint"]["browseId"]);
+    if cid.is_empty() {
+        return None;
+    }
+    let ch = Item { login: cid, name: vs(&owner["text"]), ..Default::default() };
+    Some(Item {
+        title: text(&v["title"]),
+        thumb: best_thumb(&v["thumbnail"]["thumbnails"]),
+        video_id: vid,
+        duration: text(&v["lengthText"]),
+        meta: text(&v["videoInfo"]),
+        live: false,
+        vod: true,
+        ..vod_base(&ch)
+    })
+}
 
 /// lockupViewModel do Início/Histórico: o canal vem nos metadados de cada vídeo.
 fn feed_item(lv: &Value) -> Option<Item> {
@@ -1226,6 +1250,13 @@ fn feed1(web: &YouTubeWeb, which: &str, continuation: &str, retry: bool) -> Res<
     let mut seen = HashSet::new();
     for lv in walk(container, "lockupViewModel") {
         if let Some(it) = feed_item(lv)
+            && seen.insert(it.video_id.clone())
+        {
+            items.push(it);
+        }
+    }
+    for v in walk(container, "playlistVideoRenderer") {
+        if let Some(it) = playlist_item(v)
             && seen.insert(it.video_id.clone())
         {
             items.push(it);
@@ -1316,6 +1347,23 @@ pub fn channel_page(channel_id: &str, tab: &str, continuation: &str) -> Res<Chan
     Ok(ChannelPage { channel: Some(ch), tabs, items, continuation: tok })
 }
 
+/// Aba "Pesquisar" de um canal (params do browse, iguais aos do link /search do site).
+const CHANNEL_SEARCH: &str = "EgZzZWFyY2jyBgQKAloA";
+
+/// Busca por assunto dentro de um canal (com continuation, a página seguinte).
+pub fn channel_search(channel_id: &str, query: &str, continuation: &str) -> Res<ChannelPage> {
+    let body = if continuation.is_empty() {
+        json!({"browseId": channel_id, "params": CHANNEL_SEARCH, "query": query})
+    } else {
+        json!({"continuation": continuation})
+    };
+    let d = innertube("browse", body, "")?;
+    let ch = Item { login: channel_id.to_string(), ..Default::default() };
+    let container = if continuation.is_empty() { &d["contents"] } else { &d["onResponseReceivedActions"] };
+    let (items, tok) = tab_items(container, &ch);
+    Ok(ChannelPage { items, continuation: tok, ..Default::default() })
+}
+
 /// Curtidas de um vídeo e (com a sessão do navegador) a sua avaliação.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VideoInfo {
@@ -1366,8 +1414,109 @@ fn bot_check(msg: &str) -> bool {
     low.contains("not a bot") || low.contains("sign in to confirm") || low.contains("não é um bot") || low.contains("não é um robô")
 }
 
+fn bot_message(cookies: bool) -> String {
+    if cookies {
+        "o YouTube barrou o vídeo mesmo com a sessão do navegador (anti-robô)".into()
+    } else {
+        "o YouTube pediu login para confirmar que não é um robô: importe a sessão do YouTube do navegador".into()
+    }
+}
+
 /// o YouTube barrou o acesso anônimo: usa a sessão direto até aqui
 static ANON_BLOCKED_UNTIL: Mutex<f64> = Mutex::new(0.0);
+
+// ---------------------------------------------------------------- PO token (bgutil) e AV1
+
+/// Pasta do gerador de PO token (plugin do yt-dlp + servidor em deno): TELESPEC_BGUTIL, ~/.local/share/telespec/bgutil
+/// ou /usr/lib/telespec/bgutil. Sem ela tudo funciona como antes (só sem AV1 acima de 1080p).
+fn pot_dir() -> Option<std::path::PathBuf> {
+    let mut c: Vec<std::path::PathBuf> = Vec::new();
+    c.extend(std::env::var_os("TELESPEC_BGUTIL").map(std::path::PathBuf::from));
+    c.extend(std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share/telespec/bgutil")));
+    c.push("/usr/lib/telespec/bgutil".into()); // pacote do Arch
+    c.into_iter().find(|d| d.join("plugins").is_dir() && d.join("server/src/main.ts").is_file() && d.join("server/node_modules").is_dir())
+}
+
+static POT_SERVER: Mutex<Option<std::process::Child>> = Mutex::new(None);
+
+fn pot_ping() -> bool {
+    use std::io::{Read, Write};
+    let Ok(mut c) = std::net::TcpStream::connect_timeout(&"127.0.0.1:4416".parse().unwrap(), Duration::from_millis(300)) else {
+        return false;
+    };
+    let _ = c.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = c.write_all(b"GET /ping HTTP/1.0\r\n\r\n");
+    let mut b = String::new();
+    let _ = c.read_to_string(&mut b);
+    b.contains("server_uptime")
+}
+
+/// Sobe o servidor de PO token (uma vez) e diz se há PO token disponível.
+fn pot_active() -> bool {
+    static STATE: Mutex<Option<bool>> = Mutex::new(None);
+    let mut st = STATE.lock().unwrap();
+    if let Some(v) = *st {
+        return v;
+    }
+    let ok = (|| {
+        let d = pot_dir()?;
+        if pot_ping() {
+            return Some(true);
+        }
+        let child = std::process::Command::new("deno")
+            .args(["run", "--allow-env", "--allow-net", "--allow-ffi=.", "--allow-read=.", "../src/main.ts"])
+            .current_dir(d.join("server/node_modules"))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        *POT_SERVER.lock().unwrap() = Some(child);
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(250));
+            if pot_ping() {
+                log::info!("servidor de PO token no ar");
+                return Some(true);
+            }
+        }
+        log::warn!("servidor de PO token não respondeu: AV1 acima de 1080p desligado");
+        pot_stop();
+        None
+    })()
+    .unwrap_or(false);
+    *st = Some(ok);
+    ok
+}
+
+/// Para o servidor de PO token, se foi o app que subiu.
+pub fn pot_stop() {
+    if let Some(mut c) = POT_SERVER.lock().unwrap().take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+/// A GPU decodifica AV1? TELESPEC_AV1=1/0 força; senão pergunta ao `vainfo` (Linux), uma vez.
+fn gpu_av1() -> bool {
+    static V: LazyLock<bool> = LazyLock::new(|| match std::env::var("TELESPEC_AV1").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => {
+            cfg!(target_os = "linux")
+                && std::process::Command::new("vainfo")
+                    .output()
+                    .map(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.contains("VAProfileAV1Profile0") && l.contains("VAEntrypointVLD")))
+                    .unwrap_or(false)
+        }
+    });
+    *V
+}
+
+/// Acima de 1080p usa AV1 (links https com PO token) em vez do VP9 do HLS: precisa de GPU com
+/// AV1 e do gerador de PO token instalado.
+fn prefer_av1() -> bool {
+    gpu_av1() && pot_active()
+}
 
 fn ydl_extract(url: &str, live_from_start: bool, process: bool) -> Res<Value> {
     let blocked = now() < *ANON_BLOCKED_UNTIL.lock().unwrap();
@@ -1427,8 +1576,13 @@ pub fn ytdlp_bin() -> String {
 
 fn ydl_extract1(url: &str, live_from_start: bool, process: bool, cookies: bool) -> Res<Value> {
     let mut cmd = std::process::Command::new(ytdlp_bin());
-    cmd.args(["--dump-single-json", "--no-warnings", "--skip-download", "--no-playlist", "--ignore-config"]);
+    cmd.args(["--dump-single-json", "--skip-download", "--no-playlist", "--ignore-config"]);
     cmd.args(["--socket-timeout", "15"]);
+    if pot_active()
+        && let Some(d) = pot_dir()
+    {
+        cmd.arg("--plugin-dirs").arg(d.join("plugins"));
+    }
     if live_from_start {
         cmd.arg("--live-from-start");
     }
@@ -1468,7 +1622,13 @@ fn ydl_extract1(url: &str, live_from_start: bool, process: bool, cookies: bool) 
         if s.is_empty() {
             return Ok(json!({}));
         }
-        return serde_json::from_str(s).map_err(|_| "o yt-dlp devolveu uma resposta inválida".into());
+        let v: Value = serde_json::from_str(s).map_err(|_| "o yt-dlp devolveu uma resposta inválida".to_string())?;
+        // com --ignore-no-formats-error o anti-robô vira "sucesso sem nenhum formato" e o motivo só
+        // aparece como aviso: devolve o erro para o ydl_extract tentar com a sessão do navegador
+        if v["_type"].as_str() != Some("url") && v["formats"].as_array().is_none_or(|f| f.is_empty()) && bot_check(&stderr) {
+            return Err(bot_message(cookies));
+        }
+        return Ok(v);
     }
     let errs: Vec<&str> = stderr.lines().filter(|l| l.starts_with("ERROR")).collect();
     let raw = if errs.is_empty() { stderr.trim().lines().last().unwrap_or("erro desconhecido").to_string() } else { errs.join(" ") };
@@ -1481,11 +1641,7 @@ fn ydl_extract1(url: &str, live_from_start: bool, process: bool, cookies: bool) 
         return Err("a live ainda não começou".into());
     }
     if bot_check(&msg) {
-        return Err(if !cookies {
-            "o YouTube pediu login para confirmar que não é um robô: importe a sessão do YouTube do navegador".into()
-        } else {
-            "o YouTube barrou o vídeo mesmo com a sessão do navegador (anti-robô)".into()
-        });
+        return Err(bot_message(cookies));
     }
     static PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[youtube[^\]]*\]\s*\S+:\s*").unwrap());
     let clean: String = PREFIX.replace(&msg, "").chars().take(200).collect();
@@ -1789,6 +1945,42 @@ pub fn resolve_vod(video_id: &str) -> Res<VodOrLive> {
             video_alt.insert(vs(&f["format_id"]), vs(&best["format_id"]));
         }
     }
+    // acima de 1080p: AV1 (https, com PO token) no lugar do VP9 do HLS, que fica de reserva
+    if prefer_av1() {
+        let mut extra: Vec<&Value> = Vec::new();
+        for f in &videos {
+            if h_of(f) <= 1080 || !vs(&f["protocol"]).starts_with("m3u8") {
+                continue;
+            }
+            let same = hv.iter().copied().filter(|g| {
+                codec0(g) == "av01" && h_of(g) == h_of(f) && (num(&g["fps"]) - num(&f["fps"])).abs() < 2.0
+            });
+            if let Some(av1) = max_first(same, |g| num(&g["tbr"])) {
+                video_alt.insert(vs(&av1["format_id"]), vs(&f["format_id"]));
+                extra.push(av1);
+            }
+        }
+        // os links com PO token só passam a responder uns 2-3 s depois de extraídos: espera o
+        // primeiro; se não responder, fica no VP9 do HLS
+        if let Some(first) = extra.first() {
+            let url = vs(&first["url"]);
+            let t0 = std::time::Instant::now();
+            let ready = (0..16).any(|i| {
+                if i > 0 {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                probe1(&url)
+            });
+            log::info!("AV1 {}p: link com PO token {} após {} ms", h_of(first), if ready { "respondeu" } else { "não respondeu" }, t0.elapsed().as_millis());
+            if ready {
+                videos.extend(extra);
+            } else {
+                for f in &extra {
+                    video_alt.remove(&vs(&f["format_id"]));
+                }
+            }
+        }
+    }
     let id = vs(&data["id"]);
     let chan = vs(&data["channel"]);
     Ok(VodOrLive::Vod(Box::new(VodRes {
@@ -1866,8 +2058,9 @@ pub fn vod_variants(res: &VodRes) -> Vec<Variant> {
         let h = short_side(f); // short em pé: 1080x1920 é "1080p"
         let lab = label(h, num(&f["fps"]));
         let codec = vs(&f["vcodec"]).split('.').next().unwrap_or("").to_string();
-        // até 1080p prefere H.264 (decodifica na GPU em qualquer PC); acima VP9; AV1 por último
-        let s0 = if h <= 1080 { rank(&codec) } else if codec != "av01" { 1.0 } else { 0.0 };
+        // até 1080p prefere H.264 (decodifica na GPU em qualquer PC); acima AV1 (só aparece com PO token e GPU com AV1), senão VP9
+        // (com PO token o AV1 https vem na lista e ganha do VP9; sem ele o AV1 nem aparece)
+        let s0 = if h <= 1080 { rank(&codec) } else if codec == "av01" { 2.0 } else { 1.0 };
         let score = (s0, num(&f["tbr"]));
         match by_label.iter_mut().find(|x| x.0 == lab) {
             None => by_label.push((lab, score, h, f)),

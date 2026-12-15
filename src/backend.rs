@@ -10,7 +10,7 @@ use telespec_core::util::{cap, now, open_url};
 use telespec_core::Item;
 
 const YT_SUBS_TTL: f64 = 15.0 * 60.0;
-const YT_FEEDS: [(&str, &str); 2] = [("home", "ythome"), ("history", "ythistory")];
+const YT_FEEDS: [(&str, &str); 3] = [("home", "ythome"), ("history", "ythistory"), ("later", "ytlater")];
 
 fn platform_of(i: &Item) -> &'static str {
     match i.platform.as_str() {
@@ -83,7 +83,7 @@ impl App {
         }
         match self.browse_kind.as_str() {
             "followed" => self.load_followed_page(),
-            "ythome" | "ythistory" if platform == "youtube" => {
+            "ythome" | "ythistory" | "ytlater" if platform == "youtube" => {
                 let w = self.browse_kind[2..].to_string();
                 self.load_yt_feed(&w)
             }
@@ -418,7 +418,9 @@ impl App {
                 a.yt_chat.auth_changed();
                 a.toast(format!("YouTube: agora como {} ✓", user.name));
                 a.refresh_followed();
-                if a.platform == "youtube" && (a.browse_kind == "ythome" || a.browse_kind == "ythistory") {
+                a.yt_wl.clear();
+                a.yt_wl_loaded = false;
+                if a.platform == "youtube" && YT_FEEDS.iter().any(|(_, v)| *v == a.browse_kind) {
                     let w = a.browse_kind[2..].to_string();
                     a.load_yt_feed(&w); // Início/Histórico do perfil novo
                 }
@@ -435,7 +437,15 @@ impl App {
     pub fn load_yt_feed(&mut self, which: &str) {
         let Some(kind) = YT_FEEDS.iter().find(|(k, _)| *k == which).map(|(_, v)| *v) else { return };
         self.switch_platform("youtube");
-        self.start_browse(if which == "home" { "Início" } else { "Histórico" }, kind);
+        let title = match which {
+            "home" => "Início",
+            "history" => "Histórico",
+            _ => "Assistir mais tarde",
+        };
+        self.start_browse(title, kind);
+        if which != "later" {
+            self.yt_load_wl();
+        }
         self.ytf_cont.clear();
         self.ytf_more_busy = false;
         self.ytf_shorts.clear();
@@ -444,7 +454,7 @@ impl App {
             self.bump_browse();
             self.finish_browse(vec![]);
             self.set_error_pub(
-                "O Início e o Histórico vêm da sua conta: importe a sessão do YouTube do navegador (menu do canto superior)."
+                "O Início, o Histórico e o Assistir mais tarde vêm da sua conta: importe a sessão do YouTube do navegador (menu do canto superior)."
                     .into(),
             );
             return;
@@ -455,6 +465,10 @@ impl App {
             move || telespec_youtube::api::feed(&web, &w, ""),
             move |a, r| {
                 if seq == a.browse_gen() {
+                    if a.browse_kind == "ytlater" {
+                        a.yt_wl = r.items.iter().map(|x| x.video_id.clone()).collect();
+                        a.yt_wl_loaded = true;
+                    }
                     a.ytf_cont = r.continuation;
                     a.ytf_shorts = r.shorts;
                     a.dirty.yt_feed = true;
@@ -488,6 +502,9 @@ impl App {
                 }
                 a.ytf_more_busy = false;
                 a.ytf_cont = r.continuation;
+                if a.browse_kind == "ytlater" {
+                    a.yt_wl.extend(r.items.iter().map(|x| x.video_id.clone()));
+                }
                 let seen: HashSet<String> = a.browse.iter().map(|x| x.video_id.clone()).collect();
                 a.browse.extend(r.items.into_iter().filter(|x| !seen.contains(&x.video_id)));
                 let seen_s: HashSet<String> = a.ytf_shorts.iter().map(|x| x.video_id.clone()).collect();
@@ -503,6 +520,77 @@ impl App {
                 }
             },
         );
+    }
+
+    /// Lê (uma vez) a primeira página da "Assistir mais tarde", para os cartões já vierem marcados.
+    fn yt_load_wl(&mut self) {
+        if self.yt_wl_loaded || !self.yt_web.active() {
+            return;
+        }
+        self.yt_wl_loaded = true;
+        let web = self.yt_web.clone();
+        job(
+            move || telespec_youtube::api::feed(&web, "later", ""),
+            |a, r| {
+                a.yt_wl.extend(r.items.into_iter().map(|x| x.video_id));
+                a.dirty.yt_feed = true;
+            },
+            |a, msg| {
+                a.yt_wl_loaded = false;
+                log::info!("Assistir mais tarde: {msg}");
+            },
+        );
+    }
+
+    /// Marca ou desmarca um vídeo para assistir mais tarde.
+    pub fn yt_toggle_later(&mut self, video_id: &str) {
+        if video_id.is_empty() {
+            return;
+        }
+        if !self.yt_web.active() {
+            self.toast("Importe a sessão do YouTube do navegador para usar o Assistir mais tarde.");
+            return;
+        }
+        let vid = video_id.to_string();
+        let add = !self.yt_wl.contains(&vid);
+        if add {
+            self.yt_wl.insert(vid.clone());
+        } else {
+            self.yt_wl.remove(&vid);
+        }
+        self.dirty.yt_feed = true;
+        self.dirty.slots = [true; crate::app::MAX_STREAMS];
+        let (web, v, v2, v3) = (self.yt_web.clone(), vid.clone(), vid.clone(), vid);
+        job(
+            move || web.watch_later(&v, add),
+            move |a, ()| {
+                if !add && a.browse_kind == "ytlater" {
+                    a.browse.retain(|x| x.video_id != v2);
+                    a.dirty.browse = true;
+                }
+                a.toast(if add { "Salvo em Assistir mais tarde ✓" } else { "Removido de Assistir mais tarde" });
+            },
+            move |a, msg| {
+                if add {
+                    a.yt_wl.remove(&v3);
+                } else {
+                    a.yt_wl.insert(v3);
+                }
+                a.dirty.yt_feed = true;
+                a.dirty.slots = [true; crate::app::MAX_STREAMS];
+                a.toast(format!("YouTube: {msg}"));
+            },
+        );
+    }
+
+    /// Busca por assunto dentro do canal aberto.
+    pub fn yt_channel_search(&mut self, query: &str) {
+        let query = query.trim();
+        if self.ytc.login.is_empty() {
+            return;
+        }
+        self.ytc_query = query.to_string();
+        self.load_yt_channel_tab(if query.is_empty() { "videos" } else { "search" }, false);
     }
 
     /// Abre a página do canal do YouTube (aba Vídeos) e procura se ele está ao vivo.
@@ -523,6 +611,8 @@ impl App {
         }
         self.ytc_live = if info.live && !info.vod && !info.video_id.is_empty() { vec![info.clone()] } else { vec![] };
         self.ytc_tabs.clear();
+        self.ytc_query.clear();
+        self.yt_load_wl();
         self.ytc_gen_bump();
         let seq = self.ytc_gen();
         let tab_req = info.extra_str("tab");
@@ -564,9 +654,13 @@ impl App {
         self.dirty.yt_channel = true;
         let seq = self.bump_browse();
         let tab = tab.to_string();
+        let query = self.ytc_query.clone();
         job(
             move || {
                 use telespec_youtube::api as yt;
+                if tab == "search" {
+                    return Ok((yt::channel_search(&cid, &query, "")?, tab));
+                }
                 let mut r = yt::channel_page(&cid, &tab, "")?;
                 let mut shown = tab.clone();
                 if first && r.items.is_empty() && tab == "videos" && !r.tabs.is_empty() {
@@ -599,7 +693,9 @@ impl App {
                         a.ytc.extra.insert(k.clone(), v.clone());
                     }
                 }
-                a.ytc_tabs = r.tabs;
+                if shown != "search" {
+                    a.ytc_tabs = r.tabs;
+                }
                 a.ytc_tab = shown;
                 a.ytc_cont = r.continuation;
                 if !a.ytc.name.is_empty() {
@@ -653,8 +749,12 @@ impl App {
         let (cid, cont, seq, tab) = (self.ytc.login.clone(), self.ytc_cont.clone(), self.browse_gen(), self.ytc_tab.clone());
         self.ytc_more_busy = true;
         self.dirty.yt_channel = true;
+        let query = self.ytc_query.clone();
         job(
-            move || telespec_youtube::api::channel_page(&cid, &tab, &cont),
+            move || {
+                use telespec_youtube::api as yt;
+                if tab == "search" { yt::channel_search(&cid, &query, &cont) } else { yt::channel_page(&cid, &tab, &cont) }
+            },
             move |a, r| {
                 if seq != a.browse_gen() {
                     return;
@@ -800,6 +900,8 @@ impl App {
     }
 
     pub fn yt_clear_web(&mut self) {
+        self.yt_wl.clear();
+        self.yt_wl_loaded = false;
         self.yt_web.clear();
         self.yt_accounts.clear();
         self.yt_web_status = "Removida: a sessão do navegador não é mais usada".into();
@@ -1366,6 +1468,7 @@ impl App {
     }
 
     fn search_youtube(&mut self, query: String) {
+        self.yt_load_wl();
         use telespec_youtube::api as yt;
         let lang = self.language.clone();
         let vid = yt::video_id_from(&query);

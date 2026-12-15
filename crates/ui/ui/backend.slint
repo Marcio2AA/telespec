@@ -72,6 +72,8 @@ export struct Item {
     account-follow: bool,
     // DERIVADO pelo Rust: inscrição do YouTube em andamento (ytPendingKeys)
     yt-pending: bool,
+    // DERIVADO pelo Rust: o vídeo está na "Assistir mais tarde"
+    later: bool,
 }
 
 // Uma vaga da multistream (StreamSlot do Palco + estado do player mpv daquela vaga).
@@ -310,7 +312,7 @@ export global Backend {
     in property <[Item]> search-videos;
     // título da página
     in property <string> browse-title;
-    // tipo da página: "followed" | "streams" | "categories" | "search" | "ythome" | "ythistory" | "ytchannel"
+    // tipo da página: "followed" | "streams" | "categories" | "search" | "ythome" | "ythistory" | "ytlater" | "ytchannel"
     in property <string> browse-kind: "followed";
     // categoria aberta em "Em alta" (id)
     in property <string> browse-game-id;
@@ -371,6 +373,10 @@ export global Backend {
     callback open-yt-channel(Item);
     callback set-yt-channel-tab(string);
     callback yt-channel-load-more();
+    // busca por assunto dentro do canal aberto ("" volta para os vídeos)
+    callback yt-channel-search(string);
+    // marca/desmarca "Assistir mais tarde"
+    callback yt-toggle-later(/* video-id */ string);
     callback yt-rate(/* vaga */ int, /* "like" | "dislike" | "none" */ string);
     callback yt-login(/* client-id */ string, /* client-secret */ string);
     callback yt-cancel-login();

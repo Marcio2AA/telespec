@@ -529,6 +529,15 @@ export component Sidebar inherits Rectangle {
                 root.browsed();
             }
         }
+        if root.plat == "youtube": NavItem {
+            key: "ytlater";
+            label: "Assistir mais tarde";
+            icon: "◷";
+            clicked => {
+                Backend.load-yt-feed("later");
+                root.browsed();
+            }
+        }
 
         HorizontalLayout {
             padding-top: 10px;

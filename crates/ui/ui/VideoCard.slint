@@ -1,7 +1,7 @@
 // Cartão de vídeo gravado / short / live do canal do YouTube: miniatura + duração, título e
 // visualizações. Short: miniatura em pé (9:16).
 import { Theme } from "Theme.slint";
-import { Item } from "backend.slint";
+import { Item, Backend } from "backend.slint";
 import { Tag } from "widgets.slint";
 
 export component VideoCard inherits Rectangle {
@@ -72,6 +72,27 @@ export component VideoCard inherits Rectangle {
                     mouse-cursor: pointer;
                     clicked => {
                         root.add-clicked();
+                    }
+                }
+            }
+            // assistir mais tarde: aparece no mouse; marcado, fica sempre visível
+            if root.info.platform == "youtube" && root.info.video-id != "" && !root.info.live && (ma.has-hover || root.info.later): Rectangle {
+                x: 8px;
+                y: parent.height - self.height - 8px;
+                width: later-t.preferred-width + 14px;
+                height: 26px;
+                border-radius: 6px;
+                background: later-ta.has-hover ? Theme.accent : #000000dd;
+                later-t := Text {
+                    text: root.info.later ? "✓ Ver depois" : "+ Ver depois";
+                    color: white;
+                    font-size: 12px;
+                    font-weight: 700;
+                }
+                later-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Backend.yt-toggle-later(root.info.video-id);
                     }
                 }
             }

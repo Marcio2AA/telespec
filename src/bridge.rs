@@ -224,6 +224,7 @@ struct Keys {
     fav: HashSet<String>,
     acct: HashSet<String>,
     pending: HashSet<String>,
+    later: HashSet<String>,
 }
 
 impl Keys {
@@ -234,6 +235,7 @@ impl Keys {
             fav: low(a.favorite_keys()),
             acct: low(a.account_follow_keys()),
             pending: low(a.yt_pending.iter().cloned().collect()),
+            later: a.yt_wl.clone(),
         }
     }
 }
@@ -293,6 +295,7 @@ fn ui_item(it: &Item, k: &Keys) -> ui::Item {
         favorite: k.fav.contains(&key) || acct,
         account_follow: acct,
         yt_pending: k.pending.contains(&key),
+        later: !it.video_id.is_empty() && k.later.contains(&it.video_id),
     }
 }
 
@@ -1064,6 +1067,7 @@ pub fn shutdown() {
     });
     telespec_system::awake::release_all();
     with_app(|a| a.shutdown());
+    telespec_youtube::api::pot_stop();
 }
 
 fn wire_backend(w: &ui::AppWindow) {
@@ -1109,6 +1113,12 @@ fn wire_backend(w: &ui::AppWindow) {
     });
     b.on_yt_channel_load_more(|| {
         with_app(|a| a.yt_channel_load_more());
+    });
+    b.on_yt_channel_search(|q| {
+        with_app(|a| a.yt_channel_search(&q));
+    });
+    b.on_yt_toggle_later(|v| {
+        with_app(|a| a.yt_toggle_later(&v));
     });
     b.on_yt_rate(|i, r| {
         with_app(|a| a.yt_rate(i as usize, &r));

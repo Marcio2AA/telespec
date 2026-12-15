@@ -314,6 +314,19 @@ export component PlayerPage inherits Rectangle {
                                         }
                                     }
                                 }
+                                if root.is-yt && root.fs.info.video-id != "": VerticalLayout {
+                                    alignment: center;
+                                    Pill {
+                                        height: 26px;
+                                        text: root.fs.info.later ? "✓ Salvo para depois" : "+ Ver depois";
+                                        text-color: root.fs.info.later ? #3ea6ff : white;
+                                        background: self.hovered ? #3a3a42 : #2a2a31;
+                                        tip: root.fs.info.later ? "Tirar de Assistir mais tarde" : "Salvar em Assistir mais tarde";
+                                        clicked => {
+                                            Backend.yt-toggle-later(root.fs.info.video-id);
+                                        }
+                                    }
+                                }
                                 // seguir na conta só pelo site (as APIs não têm "seguir"): abre o canal no navegador
                                 if root.fs.info.login != "" && !root.is-yt && !root.fs.info.account-follow: LinkText {
                                     property <string> pname: root.fs.info.platform == "kick" ? "Kick" : "Twitch";

@@ -1047,6 +1047,20 @@ impl YouTubeWeb {
         self.call(ep, json!({"target": {"videoId": video_id}})).map(|_| ())
     }
 
+    /// Põe (add) ou tira um vídeo da "Assistir mais tarde" (playlist WL da conta).
+    pub fn watch_later(&self, video_id: &str, add: bool) -> Res<()> {
+        let action = if add {
+            json!({"action": "ACTION_ADD_VIDEO", "addedVideoId": video_id})
+        } else {
+            json!({"action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID", "removedVideoId": video_id})
+        };
+        let d = self.call("browse/edit_playlist", json!({"playlistId": "WL", "actions": [action]}))?;
+        match d["status"].as_str() {
+            Some("STATUS_SUCCEEDED") => Ok(()),
+            _ => Err("o YouTube recusou a mudança na \"Assistir mais tarde\"".into()),
+        }
+    }
+
     // ---------- chat
 
     /// Página do chat (/live_chat) logada: traz o parâmetro para enviar mensagens.

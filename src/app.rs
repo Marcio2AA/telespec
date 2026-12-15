@@ -264,6 +264,11 @@ pub struct App {
     pub ytf_cont: String,
     pub ytf_more_busy: bool,
     pub ytf_shorts: Vec<Item>,
+    /// ids dos vídeos na "Assistir mais tarde" (para marcar os cartões)
+    pub yt_wl: std::collections::HashSet<String>,
+    pub yt_wl_loaded: bool,
+    /// assunto buscado dentro do canal aberto
+    pub ytc_query: String,
 
     pub platform: String,
     pub web_user: String,
@@ -367,6 +372,9 @@ impl App {
             ytf_cont: String::new(),
             ytf_more_busy: false,
             ytf_shorts: vec![],
+            yt_wl: Default::default(),
+            yt_wl_loaded: false,
+            ytc_query: String::new(),
             platform,
             web_user: String::new(),
             web_status: String::new(),

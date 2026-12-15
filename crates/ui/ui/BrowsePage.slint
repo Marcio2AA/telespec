@@ -10,7 +10,7 @@ import { StreamCard } from "StreamCard.slint";
 import { VideoCard } from "VideoCard.slint";
 import { CategoryCard } from "CategoryCard.slint";
 import { ChannelRow } from "ChannelRow.slint";
-import { Busy, DropDown, Pill } from "widgets.slint";
+import { Busy, DropDown, Pill, TField } from "widgets.slint";
 import { ScrollView } from "std-widgets.slint";
 
 // ações comuns dos cartões (play / abrir junto / página do canal)
@@ -119,6 +119,65 @@ component SectionTitle inherits Text {
     font-weight: 700;
 }
 
+component ChannelList inherits VerticalLayout {
+    in property <length> max-w;
+    spacing: 12px;
+            SectionTitle {
+                text: "Canais";
+            }
+            VerticalLayout {
+                spacing: 12px;
+                for it in Backend.search-channels: HorizontalLayout {
+                    alignment: start;
+                    ChannelRow {
+                        width: min(root.max-w, 640px);
+                        info: it;
+                        can-add: Act.can-add(it);
+                        // YouTube: canal fora do ar abre a página dele (vídeos e shorts)
+                        clicked => {
+                            if it.platform == "youtube" && !it.live {
+                                Act.open-channel(it);
+                            } else {
+                                Act.play(it);
+                            }
+                        }
+                        add-clicked => {
+                            Act.add(it);
+                        }
+                        channel-clicked => {
+                            Act.open-channel(it);
+                        }
+                    }
+                }
+            }
+}
+
+component VideoList inherits VerticalLayout {
+    spacing: 12px;
+            SectionTitle {
+                text: "Vídeos";
+            }
+            FlexboxLayout {
+                spacing: 18px;
+                for it in Backend.search-videos: VideoCard {
+                    width: 300px;
+                    height: it.short ? 300px * 16 / 9 + 70px : 300px * 9 / 16 + 86px;
+                    info: it;
+                    show-channel: true;
+                    can-add: Act.can-add(it);
+                    clicked => {
+                        Act.play(it);
+                    }
+                    add-clicked => {
+                        Act.add(it);
+                    }
+                    channel-clicked => {
+                        Act.open-channel(it);
+                    }
+                }
+            }
+}
+
 // ---------- resultado de busca: categorias em linha + canais em lista + vídeos
 component SearchView inherits Rectangle {
     sv := Scroller {
@@ -141,55 +200,12 @@ component SearchView inherits Rectangle {
                     }
                 }
             }
-            if Backend.search-channels.length > 0: SectionTitle {
-                text: "Canais";
+            if Backend.platform != "youtube" && Backend.search-channels.length > 0: ChannelList {
+                max-w: col.width;
             }
-            if Backend.search-channels.length > 0: VerticalLayout {
-                spacing: 12px;
-                for it in Backend.search-channels: HorizontalLayout {
-                    alignment: start;
-                    ChannelRow {
-                        width: min(col.width, 640px);
-                        info: it;
-                        can-add: Act.can-add(it);
-                        // YouTube: canal fora do ar abre a página dele (vídeos e shorts)
-                        clicked => {
-                            if it.platform == "youtube" && !it.live {
-                                Act.open-channel(it);
-                            } else {
-                                Act.play(it);
-                            }
-                        }
-                        add-clicked => {
-                            Act.add(it);
-                        }
-                        channel-clicked => {
-                            Act.open-channel(it);
-                        }
-                    }
-                }
-            }
-            if Backend.search-videos.length > 0: SectionTitle {
-                text: "Vídeos";
-            }
-            if Backend.search-videos.length > 0: FlexboxLayout {
-                spacing: 18px;
-                for it in Backend.search-videos: VideoCard {
-                    width: 300px;
-                    height: it.short ? 300px * 16 / 9 + 70px : 300px * 9 / 16 + 86px;
-                    info: it;
-                    show-channel: true;
-                    can-add: Act.can-add(it);
-                    clicked => {
-                        Act.play(it);
-                    }
-                    add-clicked => {
-                        Act.add(it);
-                    }
-                    channel-clicked => {
-                        Act.open-channel(it);
-                    }
-                }
+            if Backend.search-videos.length > 0: VideoList { }
+            if Backend.platform == "youtube" && Backend.search-channels.length > 0: ChannelList {
+                max-w: col.width;
             }
             if Backend.browse.length == 0 && !Backend.loading: Text {
                 text: "Nenhum resultado.";
@@ -314,7 +330,7 @@ component FeedView inherits Rectangle {
         }
     }
     if Backend.browse.length == 0 && !Backend.loading && Backend.error == "": Text {
-        text: Backend.browse-kind == "ythistory" ? "O histórico desta conta está vazio." : "O YouTube não recomendou nada ainda.";
+        text: Backend.browse-kind == "ytlater" ? "Nada salvo para assistir mais tarde." : Backend.browse-kind == "ythistory" ? "O histórico desta conta está vazio." : "O YouTube não recomendou nada ainda.";
         color: Theme.text-faint;
         font-size: 16px;
     }
@@ -471,6 +487,15 @@ component ChannelView inherits Rectangle {
                 }
             }
 
+            TField {
+                placeholder: "Buscar por assunto neste canal (Enter)";
+                focus-color: Theme.platform-color("youtube");
+                height: 38px;
+                accepted(t) => {
+                    Backend.yt-channel-search(t);
+                }
+            }
+
             // abas
             HorizontalLayout {
                 spacing: 6px;
@@ -480,7 +505,7 @@ component ChannelView inherits Rectangle {
                 }
             }
             if Backend.browse.length == 0 && !Backend.loading && Backend.error == "": Text {
-                text: Backend.yt-channel-tab == "shorts" ? "Este canal não tem shorts." : Backend.yt-channel-tab == "streams" ? "Este canal não tem lives gravadas." : "Este canal não tem vídeos.";
+                text: Backend.yt-channel-tab == "search" ? "Nada encontrado neste canal." : Backend.yt-channel-tab == "shorts" ? "Este canal não tem shorts." : Backend.yt-channel-tab == "streams" ? "Este canal não tem lives gravadas." : "Este canal não tem vídeos.";
                 color: Theme.text-faint;
                 font-size: 16px;
                 height: 60px;
@@ -527,7 +552,7 @@ export component BrowsePage inherits Rectangle {
             : code == "ja" ? 12 : code == "ko" ? 13 : code == "zh" ? 14 : 0
     }
     property <string> kind: Backend.browse-kind;
-    property <bool> feed: root.kind == "ythome" || root.kind == "ythistory";
+    property <bool> feed: root.kind == "ythome" || root.kind == "ythistory" || root.kind == "ytlater";
 
     VerticalLayout {
         padding: 28px;
@@ -603,7 +628,7 @@ export component BrowsePage inherits Rectangle {
                     text: "Atualizar";
                     clicked => {
                         if root.feed {
-                            Backend.load-yt-feed(root.kind == "ythome" ? "home" : "history");
+                            Backend.load-yt-feed(root.kind == "ythome" ? "home" : root.kind == "ythistory" ? "history" : "later");
                         } else if root.kind == "followed" {
                             Backend.refresh-followed();
                         } else {
@@ -611,6 +636,15 @@ export component BrowsePage inherits Rectangle {
                         }
                     }
                 }
+            }
+        }
+
+        if Backend.platform == "youtube" && root.kind != "ytchannel": TField {
+            placeholder: "Buscar por assunto no YouTube";
+            focus-color: Theme.platform-color("youtube");
+            height: 38px;
+            accepted(t) => {
+                Backend.search(t);
             }
         }
 

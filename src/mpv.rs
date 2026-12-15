@@ -221,6 +221,9 @@ impl Player {
             ("load-context-menu", "no"),
             ("load-positioning", "no"),
             ("load-auto-profiles", "no"),
+            // decodificação em software (quando a GPU não decodifica): quadros direto no buffer
+            ("vd-lavc-dr", "yes"),
+            ("vd-lavc-threads", "4"),
         ] {
             let r = unsafe { mpv_set_option_string(h, cs(k).as_ptr(), cs(v).as_ptr()) };
             if r < 0 {

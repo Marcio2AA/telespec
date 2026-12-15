@@ -6,17 +6,21 @@
 # O app da Kick embutido vem de TELESPEC_KICK_CLIENT_ID/SECRET no ambiente (fora do git).
 pkgname=telespec
 pkgver=1.0.0
-pkgrel=1
+pkgrel=4
 pkgdesc="Player nativo de lives da Twitch, da Kick e do YouTube (Rust + Slint + libmpv)"
 arch=('x86_64')
 url="https://github.com/Marcio2AA/telespec-releases"
 license=('LicenseRef-custom')
-depends=('mpv' 'fontconfig' 'libxkbcommon' 'wayland' 'libglvnd' 'yt-dlp' 'gcc-libs' 'glibc')
+depends=('mpv' 'fontconfig' 'libxkbcommon' 'wayland' 'libglvnd' 'yt-dlp' 'deno' 'gcc-libs' 'glibc')
 optdepends=('libva-mesa-driver: decodificação de vídeo na GPU (AMD/Intel)')
 makedepends=('cargo')
 options=('!lto' '!debug')
-source=("$pkgname-$pkgver.tar.gz")
-sha256sums=('SKIP')
+# bgutil: gera o PO token do YouTube (plugin do yt-dlp + servidor em deno) -> AV1 acima de 1080p
+_bgutil=2.0.2
+source=("$pkgname-$pkgver.tar.gz"
+        "bgutil-$_bgutil.tar.gz::https://github.com/Brainicism/bgutil-ytdlp-pot-provider/archive/$_bgutil/bgutil-$_bgutil.tar.gz")
+sha256sums=('SKIP'
+            '1f2ae9ec39405b8e80397dfc2551f58deed09d8dff4b2b8fbc314df8e091c0a1')
 
 prepare() {
   cd "$pkgname-$pkgver"
@@ -28,11 +32,27 @@ build() {
   cd "$pkgname-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   cargo build --frozen --release
+
+  # servidor do PO token só com as dependências de produção (sem eslint/typescript/swc)
+  cd "$srcdir/bgutil-ytdlp-pot-provider-$_bgutil/server"
+  python - <<'PY'
+import json
+p = json.load(open('package.json')); p.pop('devDependencies', None)
+json.dump(p, open('package.json', 'w'))
+PY
+  rm -f package-lock.json deno.lock
+  DENO_DIR="$srcdir/deno-cache" deno install --allow-scripts=npm:canvas
 }
 
 package() {
   cd "$pkgname-$pkgver"
   install -Dm755 target/release/telespec "$pkgdir/usr/bin/telespec"
+  local b="$pkgdir/usr/lib/telespec/bgutil"
+  local src="$srcdir/bgutil-ytdlp-pot-provider-$_bgutil"
+  install -dm755 "$b/plugins/bgutil" "$b/server"
+  cp -r "$src/plugin/yt_dlp_plugins" "$b/plugins/bgutil/"
+  cp -r "$src/server/src" "$src/server/node_modules" "$src/server/package.json" "$src/server/deno.json" "$b/server/"
+  install -Dm644 "$src/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/bgutil-LICENSE"
   install -Dm644 packaging/telespec.desktop "$pkgdir/usr/share/applications/telespec.desktop"
   install -Dm644 packaging/telespec.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/telespec.svg"
 }
