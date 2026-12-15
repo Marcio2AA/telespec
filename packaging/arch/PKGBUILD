@@ -6,7 +6,7 @@
 # O app da Kick embutido vem de TELESPEC_KICK_CLIENT_ID/SECRET no ambiente (fora do git).
 pkgname=telespec
 pkgver=1.0.0
-pkgrel=4
+pkgrel=5
 pkgdesc="Player nativo de lives da Twitch, da Kick e do YouTube (Rust + Slint + libmpv)"
 arch=('x86_64')
 url="https://github.com/Marcio2AA/telespec-releases"
