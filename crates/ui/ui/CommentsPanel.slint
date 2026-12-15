@@ -1,0 +1,323 @@
+// Painel de comentários de um vídeo/short do YouTube (no lugar do chat): cabeçalho com o total e a
+// ordenação, lista com respostas sob demanda e campo para comentar ou responder.
+import { Theme } from "Theme.slint";
+import { Backend, CommentRow } from "backend.slint";
+import { Nav } from "state.slint";
+import { Avatar } from "Avatar.slint";
+import { TField } from "widgets.slint";
+import { ListView } from "std-widgets.slint";
+
+// Linha de texto clicável pequena ("Responder", "Ver 12 respostas"…).
+component Action inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.text-dim;
+    callback clicked;
+    width: t.preferred-width;
+    height: 22px;
+    t := Text {
+        text: root.text;
+        color: ta.has-hover ? Theme.text : root.tint;
+        font-size: 12px;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component CommentItem inherits VerticalLayout {
+    in property <CommentRow> d;
+    in property <length> list-w;
+    callback reply(string, string);
+    property <length> indent: root.d.kind == 1 ? 40px : 0px;
+
+    // comentário ou resposta
+    if root.d.kind <= 1: HorizontalLayout {
+        padding-left: 12px + root.indent;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 4px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            Avatar {
+                width: root.d.kind == 1 ? 24px : 32px;
+                height: self.width;
+                source: root.d.avatar;
+                fallback: root.d.author;
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Rectangle {
+                    background: root.d.creator ? Theme.surface3 : transparent;
+                    border-radius: 8px;
+                    width: au.preferred-width + (root.d.creator ? 12px : 0px);
+                    height: 18px;
+                    au := Text {
+                        text: root.d.author;
+                        color: root.d.mine ? Theme.accent-hover : Theme.text;
+                        font-size: 12px;
+                        font-weight: 700;
+                        overflow: elide;
+                        max-width: root.list-w - 150px - root.indent;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                    }
+                }
+                Text {
+                    text: root.d.time;
+                    color: Theme.text-faint;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: root.d.text;
+                wrap: word-wrap;
+                color: Theme.text;
+                font-size: 13px;
+                width: root.list-w - 66px - root.indent;
+            }
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: start;
+                if root.d.likes != "": Text {
+                    text: "👍 " + root.d.likes;
+                    color: Theme.text-faint;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                Action {
+                    text: "Responder";
+                    clicked => {
+                        root.reply(root.d.id, root.d.author);
+                    }
+                }
+            }
+        }
+    }
+
+    // "Ver N respostas" / "Ocultar respostas" / "Mais respostas" / "Carregando…"
+    if root.d.kind >= 2: HorizontalLayout {
+        padding-left: 12px + 42px;
+        padding-top: 0px;
+        padding-bottom: 4px;
+        alignment: start;
+        Action {
+            text: root.d.label;
+            tint: root.d.kind == 4 ? Theme.text-faint : Theme.accent-hover;
+            clicked => {
+                if root.d.kind == 2 {
+                    Backend.comment-replies(root.d.id, false);
+                } else if root.d.kind == 3 {
+                    Backend.comment-replies(root.d.id, true);
+                }
+            }
+        }
+    }
+}
+
+export component CommentsPanel inherits Rectangle {
+    background: Theme.surface;
+
+    // quem está sendo respondido ("" = comentário novo)
+    property <string> reply-id;
+    property <string> reply-name;
+    property <bool> can-type: Backend.yt-account && !Backend.comments-sending && !Backend.comments-disabled;
+    // perto do fim da lista: pede a próxima página
+    property <bool> near-end: list.content-y <= list.visible-height - list.content-height + 240px;
+    changed near-end => {
+        if self.near-end && Backend.comments-has-more {
+            Backend.comments-load-more();
+        }
+    }
+    changed comments => {
+        if self.near-end && Backend.comments-has-more {
+            Backend.comments-load-more();
+        }
+    }
+    property <[CommentRow]> comments: Backend.comments;
+    // trocou de vídeo: tira a resposta pendente
+    property <int> chat-idx: Backend.chat-index;
+    changed chat-idx => {
+        root.reply-id = "";
+    }
+    init => {
+        Backend.load-comments(Backend.chat-index);
+    }
+
+    Rectangle {
+        x: 0;
+        width: 1px;
+        background: Theme.border;
+    }
+
+    VerticalLayout {
+        padding-left: 1px;
+
+        // cabeçalho: total + ordenação
+        Rectangle {
+            height: 46px;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 10px;
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: Backend.comments-total != "" ? Backend.comments-total.to-uppercase() : "COMENTÁRIOS";
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                    font-weight: 700;
+                    letter-spacing: 0.6px;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                for n[i] in Backend.comment-sorts: Rectangle {
+                    width: st.preferred-width + 16px;
+                    height: 26px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 13px;
+                    background: Backend.comment-sort == i ? Theme.accent : (sta.has-hover ? Theme.surface3 : Theme.surface2);
+                    st := Text {
+                        text: n;
+                        color: Backend.comment-sort == i ? white : Theme.text-dim;
+                        font-size: 11px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    sta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            Backend.comments-set-sort(i);
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            list := ListView {
+                for m in Backend.comments: CommentItem {
+                    d: m;
+                    list-w: list.visible-width;
+                    reply(id, name) => {
+                        root.reply-id = id;
+                        root.reply-name = name;
+                        input.focus-input();
+                    }
+                }
+            }
+            if Backend.comments-busy: Text {
+                text: "Carregando comentários…";
+                color: Theme.text-faint;
+                font-size: 13px;
+            }
+            if !Backend.comments-busy && Backend.comments-disabled: Text {
+                width: parent.width - 40px;
+                text: "Os comentários estão desativados neste vídeo.";
+                color: Theme.text-faint;
+                font-size: 13px;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            if !Backend.comments-busy && !Backend.comments-disabled && Backend.comments-error == "" && Backend.comments.length == 0: Text {
+                width: parent.width - 40px;
+                text: "Nenhum comentário ainda.";
+                color: Theme.text-faint;
+                font-size: 13px;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            if Backend.comments-error != "": VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                padding: 20px;
+                Text {
+                    text: Backend.comments-error;
+                    color: Theme.error;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Action {
+                        text: "Tentar de novo";
+                        tint: Theme.accent-hover;
+                        clicked => {
+                            Backend.reload-comments(Backend.chat-index);
+                        }
+                    }
+                }
+            }
+        }
+
+        // quem está sendo respondido
+        if root.reply-id != "": Rectangle {
+            height: 28px;
+            background: Theme.surface2;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 10px;
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Respondendo a " + root.reply-name;
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                Action {
+                    text: "✕ cancelar";
+                    clicked => {
+                        root.reply-id = "";
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 64px;
+            input := TField {
+                x: 10px;
+                y: 10px;
+                width: parent.width - 20px;
+                height: parent.height - 20px;
+                enabled: root.can-type;
+                max-length: 10000;
+                focus-color: Theme.youtube;
+                placeholder: Backend.comments-disabled ? "Comentários desativados"
+                    : !Backend.yt-account ? "Entre com o YouTube para comentar"
+                    : Backend.comments-sending ? "Enviando…"
+                    : root.reply-id != "" ? "Responder a " + root.reply-name : "Adicione um comentário…";
+                accepted(t) => {
+                    if t != "" {
+                        Backend.send-comment(Backend.chat-index, t, root.reply-id);
+                        self.text = "";
+                        root.reply-id = "";
+                    }
+                }
+                escape => {
+                    root.reply-id = "";
+                    Nav.refocus();
+                }
+            }
+        }
+    }
+}

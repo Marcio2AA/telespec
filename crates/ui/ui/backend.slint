@@ -160,6 +160,27 @@ export struct ChatLine {
     badges: [image],
 }
 
+// Uma linha da lista de comentários de um vídeo/short do YouTube.
+export struct CommentRow {
+    // 0 = comentário, 1 = resposta (recuada), 2 = "Ver N respostas"/"Ocultar", 3 = "Mais respostas", 4 = carregando
+    kind: int,
+    // id do comentário (nas linhas 2 e 3: o comentário principal)
+    id: string,
+    author: string,
+    avatar: image,
+    text: string,
+    // "há 2 dias"
+    time: string,
+    // "1,2 mil" ("" = nenhuma)
+    likes: string,
+    // dono do vídeo
+    creator: bool,
+    // comentário do próprio usuário
+    mine: bool,
+    // texto da linha de ação (kinds 2, 3 e 4)
+    label: string,
+}
+
 // Canal de uma conta Google (escolha de "Mudar de conta" do YouTube).
 export struct YtChannelChoice {
     // nome do canal
@@ -346,6 +367,23 @@ export global Backend {
     // ---------- chat
     // mensagens do chat da vaga chat-index
     in property <[ChatLine]> chat-lines;
+    // ---------- comentários (vídeo/short do YouTube na vaga chat-index)
+    in property <[CommentRow]> comments;
+    // total no cabeçalho ("2,4 mi de comentários")
+    in property <string> comments-total;
+    // carregando a primeira página / enviando um comentário
+    in property <bool> comments-busy;
+    in property <bool> comments-sending;
+    // comentários desativados no vídeo
+    in property <bool> comments-disabled;
+    // erro ao carregar ("" = nenhum)
+    in property <string> comments-error;
+    // tem mais páginas (carrega ao chegar no fim)
+    in property <bool> comments-has-more;
+    // nomes das ordenações ("Principais", "Mais recentes") e a escolhida
+    in property <[string]> comment-sorts;
+    in property <int> comment-sort;
+
     // por vaga: chegou mensagem enquanto o chat dela não estava na tela
     in property <[bool]> chat-unread;
 
@@ -426,6 +464,16 @@ export global Backend {
     callback seek(/* vaga */ int, /* segundos */ float);
     callback seek-relative(/* vaga */ int, /* segundos */ float);
     callback set-mute-all(bool);
+    // abre os comentários do vídeo da vaga (nada se já estão abertos)
+    callback load-comments(/* vaga */ int);
+    // recarrega do começo (depois de erro)
+    callback reload-comments(/* vaga */ int);
+    callback comments-load-more();
+    callback comments-set-sort(/* índice */ int);
+    // respostas do comentário: mostrar/ocultar (more=false) ou carregar mais (more=true)
+    callback comment-replies(/* id */ string, /* more */ bool);
+    // comentar (reply-to vazio) ou responder ao comentário reply-to
+    callback send-comment(/* vaga */ int, /* texto */ string, /* reply-to */ string);
     callback send-chat(/* vaga */ int, /* texto */ string);
     // toast pedido pela interface (o Rust responde chamando AppWindow.show-toast)
     callback toast(string);

@@ -2,7 +2,7 @@
 //! acham os textos da tela, clicam, digitam, conferem o estado e salvam prints.
 //!
 //! `TELESPEC_UITEST=<roteiro> TELESPEC_UITEST_DIR=<pasta dos prints> telespec`
-//! Roteiros: navegacao | player | dialogos | contas | atualizador
+//! Roteiros: navegacao | player | dialogos | contas | atualizador | comentarios
 
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -703,6 +703,69 @@ fn chat(s: &mut B) {
     });
 }
 
+/// Comentários de um vídeo do YouTube: carrega, abre respostas, troca a ordenação e rola até a 2ª página.
+/// (Não envia comentário: isso publicaria de verdade na conta do usuário.)
+fn comentarios(s: &mut B) {
+    s.wait("app pronto", 30000, |w| b(w).get_ready())
+        .act("abrir um vídeo do YouTube", |w| {
+            b(w).invoke_stop();
+            b(w).invoke_play(telespec_ui::Item {
+                platform: "youtube".into(),
+                login: "UCuAXFkgsw1L7xaCfnd5JJOw".into(),
+                name: "Rick Astley".into(),
+                video_id: "dQw4w9WgXcQ".into(),
+                title: "Rick Astley - Never Gonna Give You Up".into(),
+                vod: true,
+                ..Default::default()
+            });
+            w.global::<Nav>().set_page("player".into());
+            Ok(())
+        })
+        .wait("vídeo tocando", 60000, |w| {
+            let s = focus_slot(w);
+            s.active && !s.idle && !s.buffering && s.video_frame.size().width > 0
+        })
+        .wait("comentários carregaram", 40000, |w| b(w).get_comments().row_count() >= 10)
+        .check("total no cabeçalho", |w| b(w).get_comments_total().contains("coment"))
+        .check("duas ordenações", |w| b(w).get_comment_sorts().row_count() >= 2)
+        .check("comentário com autor e texto", |w| {
+            let r = b(w).get_comments().row_data(0).unwrap();
+            r.kind == 0 && !r.author.is_empty() && !r.text.is_empty()
+        })
+        .sleep(1500)
+        .shot("comentarios")
+        .act("abrir as respostas do 1º comentário com respostas", |w| {
+            let r = b(w).get_comments().iter().find(|r| r.kind == 2).ok_or("nenhum comentário com respostas")?;
+            b(w).invoke_comment_replies(r.id, false);
+            Ok(())
+        })
+        .wait("respostas apareceram", 30000, |w| b(w).get_comments().iter().any(|r| r.kind == 1))
+        .sleep(1000)
+        .shot("comentarios-respostas")
+        .act("ocultar as respostas", |w| {
+            let r = b(w).get_comments().iter().find(|r| r.kind == 2).ok_or("sem a linha Ocultar")?;
+            b(w).invoke_comment_replies(r.id, false);
+            Ok(())
+        })
+        .wait("respostas ocultas", 5000, |w| !b(w).get_comments().iter().any(|r| r.kind == 1))
+        .act("ordenar por mais recentes", |w| {
+            b(w).invoke_comments_set_sort(1);
+            Ok(())
+        })
+        .wait("recarregou na nova ordem", 30000, |w| !b(w).get_comments_busy() && b(w).get_comments().row_count() >= 10)
+        .check("ordenação escolhida", |w| b(w).get_comment_sort() == 1)
+        .act("pedir a próxima página", |w| {
+            b(w).invoke_comments_load_more();
+            Ok(())
+        })
+        .wait("2ª página chegou", 30000, |w| b(w).get_comments().iter().filter(|r| r.kind == 0).count() > 20)
+        .shot("comentarios-ordem")
+        .act("fechar", |w| {
+            b(w).invoke_stop();
+            Ok(())
+        });
+}
+
 /// Navegação da Twitch com a conta (devolve o filtro de idioma que estava).
 fn twitch(s: &mut B) {
     thread_local!(static LANG: RefCell<String> = const { RefCell::new(String::new()) });
@@ -784,6 +847,7 @@ pub fn start(w: &AppWindow) -> Option<slint::Timer> {
         "atualizador" => atualizador(&mut s),
         "chat" => chat(&mut s),
         "twitch" => twitch(&mut s),
+        "comentarios" => comentarios(&mut s),
         _ => {
             println!("UITEST roteiro desconhecido: {name}");
             return None;

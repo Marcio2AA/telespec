@@ -4,6 +4,7 @@
 mod app;
 mod backend;
 mod bridge;
+mod comments;
 mod images;
 mod mpv;
 mod player;

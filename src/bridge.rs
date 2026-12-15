@@ -19,6 +19,7 @@ use telespec_core::chat::{ChatEvent, ChatLine as CLine, MAX_MESSAGES};
 use telespec_core::config;
 use telespec_core::util::now;
 use telespec_core::Item;
+use telespec_youtube::comments as yc;
 use telespec_ui as ui;
 
 const DELETED: &str = "<mensagem apagada>";
@@ -40,6 +41,8 @@ struct Models {
     slots: Rc<VecModel<ui::SlotData>>,
     order: Rc<VecModel<i32>>,
     chat_lines: Rc<VecModel<ui::ChatLine>>,
+    comments: Rc<VecModel<ui::CommentRow>>,
+    comment_sorts: Rc<VecModel<SharedString>>,
     chat_unread: Rc<VecModel<bool>>,
     yt_channels: Rc<VecModel<ui::YtChannelChoice>>,
     yt_accounts: Rc<VecModel<ui::YtAccount>>,
@@ -324,6 +327,7 @@ pub fn sync() {
     let (toasts, stop) = peek(|a| {
         let d = std::mem::take(&mut a.dirty);
         let lists = force
+            || d.comments
             || d.followed || d.browse || d.streams || d.focus || d.picker || d.platform || d.favorites
             || d.yt || d.yt_feed || d.yt_channel || d.state || d.login || d.kick;
         with_ui(|u| {
@@ -335,6 +339,7 @@ pub fn sync() {
             }
             u.sync_slots(&w, a);
             u.sync_chat_room(&w, a);
+            u.sync_comments(&w, a);
         });
         (d.toasts, d.stop_requested)
     })
@@ -596,6 +601,56 @@ impl Ui {
     fn room_of(a: &App, i: usize) -> String {
         let sl = &a.slots[i];
         if sl.active() { room_key(sl.platform(), &sl.chat_login()) } else { String::new() }
+    }
+
+    /// Comentários do vídeo da vaga do chat (linhas, total, ordenações, estado).
+    fn sync_comments(&mut self, w: &ui::AppWindow, a: &App) {
+        let st = &a.comments;
+        let row = |kind: i32, c: &yc::Comment, label: String| ui::CommentRow {
+            kind,
+            id: s(&c.id),
+            author: s(&c.author),
+            avatar: if kind <= 1 { img(&c.avatar) } else { Default::default() },
+            text: s(&c.text),
+            time: s(&c.time),
+            likes: s(&c.likes),
+            creator: c.creator,
+            mine: c.mine,
+            label: s(&label),
+        };
+        let mut rows = Vec::new();
+        for e in &st.entries {
+            rows.push(row(0, &e.c, String::new()));
+            if e.expanded {
+                rows.extend(e.replies.iter().map(|r| row(1, r, String::new())));
+                if e.busy {
+                    rows.push(row(4, &e.c, "Carregando respostas…".into()));
+                } else if !e.reply_next.is_empty() {
+                    rows.push(row(3, &e.c, "Mais respostas".into()));
+                }
+            }
+            if !e.c.replies_token.is_empty() && !e.c.replies.is_empty() {
+                if e.expanded {
+                    rows.push(row(2, &e.c, "Ocultar respostas".into()));
+                } else {
+                    let n: i64 = e.c.replies.chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(2);
+                    rows.push(row(2, &e.c, format!("Ver {} {}", e.c.replies, if n == 1 { "resposta" } else { "respostas" })));
+                }
+            }
+        }
+        if st.more_busy {
+            rows.push(row(4, &Default::default(), "Carregando mais comentários…".into()));
+        }
+        update_model(&self.m.comments, rows);
+        update_model(&self.m.comment_sorts, st.sorts.iter().map(|(n, _)| s(n)).collect());
+        let b = w.global::<ui::Backend>();
+        set!(b, get_comments_total, set_comments_total, s(&st.total));
+        set!(b, get_comments_busy, set_comments_busy, st.busy);
+        set!(b, get_comments_sending, set_comments_sending, st.sending);
+        set!(b, get_comments_disabled, set_comments_disabled, st.disabled);
+        set!(b, get_comments_error, set_comments_error, s(&st.error));
+        set!(b, get_comments_has_more, set_comments_has_more, !st.next.is_empty());
+        set!(b, get_comment_sort, set_comment_sort, st.sort as i32);
     }
 
     fn sync_chat_room(&mut self, w: &ui::AppWindow, a: &App) {
@@ -995,6 +1050,8 @@ pub fn install(w: &ui::AppWindow) -> Result<(), slint::PlatformError> {
         b.set_slots(m.slots.clone().into());
         b.set_order(m.order.clone().into());
         b.set_chat_lines(m.chat_lines.clone().into());
+        b.set_comments(m.comments.clone().into());
+        b.set_comment_sorts(m.comment_sorts.clone().into());
         b.set_chat_unread(m.chat_unread.clone().into());
         b.set_yt_channels(m.yt_channels.clone().into());
         b.set_yt_accounts(m.yt_accounts.clone().into());
@@ -1119,6 +1176,24 @@ fn wire_backend(w: &ui::AppWindow) {
     });
     b.on_yt_toggle_later(|v| {
         with_app(|a| a.yt_toggle_later(&v));
+    });
+    b.on_load_comments(|i| {
+        with_app(|a| a.load_comments(i as usize));
+    });
+    b.on_reload_comments(|i| {
+        with_app(|a| a.reload_comments(i as usize));
+    });
+    b.on_comments_load_more(|| {
+        with_app(|a| a.comments_more());
+    });
+    b.on_comments_set_sort(|i| {
+        with_app(|a| a.comments_sort(i as usize));
+    });
+    b.on_comment_replies(|id, more| {
+        with_app(|a| a.comment_replies(&id, more));
+    });
+    b.on_send_comment(|i, t, r| {
+        with_app(|a| a.send_comment(i as usize, &t, &r));
     });
     b.on_yt_rate(|i, r| {
         with_app(|a| a.yt_rate(i as usize, &r));

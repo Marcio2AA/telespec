@@ -7,6 +7,7 @@ import { TButton } from "TButton.slint";
 import { Avatar } from "Avatar.slint";
 import { StreamTile } from "StreamTile.slint";
 import { ChatPanel } from "ChatPanel.slint";
+import { CommentsPanel } from "CommentsPanel.slint";
 import { TSlider, DropDown, Pill, LinkText, Tag } from "widgets.slint";
 
 // Ações do player usadas pelos botões e pelos atalhos de teclado (AppWindow).
@@ -524,11 +525,16 @@ export component PlayerPage inherits Rectangle {
             }
         }
 
-        if Backend.chat-visible && Backend.stream-count > 0: ChatPanel {
+        // vídeo/short do YouTube na vaga do chat: comentários no lugar do chat
+        if Backend.chat-visible && Backend.stream-count > 0 && !root.chat-is-video: ChatPanel {
             width: 340px;
+        }
+        if Backend.chat-visible && Backend.stream-count > 0 && root.chat-is-video: CommentsPanel {
+            width: 380px;
         }
     }
 
+    property <bool> chat-is-video: Backend.slots[Backend.chat-index].info.vod && Backend.slots[Backend.chat-index].info.platform == "youtube";
     property <bool> bar-hover;
     property <bool> seek-pressed;
     property <float> seek-drag;
