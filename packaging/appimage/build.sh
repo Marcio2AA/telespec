@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Gera TeleSpec-<versão>-x86_64.AppImage. Pensado para rodar no Ubuntu 24.04 (GitHub Actions);
 # o resultado roda em distros com glibc >= 2.39 (2024 em diante).
-#   binário Rust + libmpv do Ubuntu com as dependências copiadas pelo linuxdeploy + yt-dlp.
+#   binário Rust + libmpv do Ubuntu com as dependências copiadas pelo linuxdeploy + yt-dlp + bgutil
+#   (plugin do PO token + servidor + deno, em usr/bin/bgutil).
 #   GL/EGL, libdrm, libgbm, libva, wayland, X11 e áudio ficam de fora: vêm do sistema, para
 #   casar com o driver de vídeo e o compositor de quem roda.
 set -euo pipefail
@@ -27,6 +28,9 @@ echo "== yt-dlp (versão autônoma, já com o Python dentro)"
 curl -fsSL -o "$APPDIR/usr/bin/yt-dlp" https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux
 chmod +x "$APPDIR/usr/bin/yt-dlp"
 "$APPDIR/usr/bin/yt-dlp" --version
+
+echo "== bgutil (PO token do YouTube: AV1 acima de 1080p)"
+"$ROOT/packaging/bgutil/preparar.sh" "$APPDIR/usr/bin/bgutil" x86_64-unknown-linux-gnu
 
 echo "== libmpv + dependências"
 ./tools/linuxdeploy --appdir "$APPDIR" --executable "$APPDIR/usr/bin/telespec" \

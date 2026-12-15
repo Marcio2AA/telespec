@@ -1428,12 +1428,17 @@ static ANON_BLOCKED_UNTIL: Mutex<f64> = Mutex::new(0.0);
 // ---------------------------------------------------------------- PO token (bgutil) e AV1
 
 /// Pasta do gerador de PO token (plugin do yt-dlp + servidor em deno): TELESPEC_BGUTIL, ~/.local/share/telespec/bgutil
-/// ou /usr/lib/telespec/bgutil. Sem ela tudo funciona como antes (só sem AV1 acima de 1080p).
+/// /usr/lib/telespec/bgutil (pacote do Arch) ou a pasta `bgutil` junto do executável (AppImage e
+/// Windows) / em Contents/Resources (macOS), que levam o próprio `deno`. Sem ela tudo funciona como antes (só sem AV1 acima de 1080p).
 fn pot_dir() -> Option<std::path::PathBuf> {
     let mut c: Vec<std::path::PathBuf> = Vec::new();
     c.extend(std::env::var_os("TELESPEC_BGUTIL").map(std::path::PathBuf::from));
     c.extend(std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share/telespec/bgutil")));
     c.push("/usr/lib/telespec/bgutil".into()); // pacote do Arch
+    if let Some(exe) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())) {
+        c.push(exe.join("bgutil"));
+        c.push(exe.join("../Resources/bgutil"));
+    }
     c.into_iter().find(|d| d.join("plugins").is_dir() && d.join("server/src/main.ts").is_file() && d.join("server/node_modules").is_dir())
 }
 
@@ -1463,7 +1468,16 @@ fn pot_active() -> bool {
         if pot_ping() {
             return Some(true);
         }
-        let child = std::process::Command::new("deno")
+        // o deno que vem na pasta (pacotes com tudo dentro) ou o do sistema
+        let deno = d.join(if cfg!(windows) { "deno.exe" } else { "deno" });
+        let deno = if deno.is_file() { deno } else { "deno".into() };
+        let mut cmd = std::process::Command::new(deno);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let child = cmd
             .args(["run", "--allow-env", "--allow-net", "--allow-ffi=.", "--allow-read=.", "../src/main.ts"])
             .current_dir(d.join("server/node_modules"))
             .stdin(std::process::Stdio::null())

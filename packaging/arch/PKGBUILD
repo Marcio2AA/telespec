@@ -37,11 +37,12 @@ build() {
   cd "$srcdir/bgutil-ytdlp-pot-provider-$_bgutil/server"
   python - <<'PY'
 import json
-p = json.load(open('package.json')); p.pop('devDependencies', None)
+p = json.load(open('package.json')); p.pop('devDependencies', None); p['dependencies'].pop('canvas', None)
 json.dump(p, open('package.json', 'w'))
 PY
   rm -f package-lock.json deno.lock
-  DENO_DIR="$srcdir/deno-cache" deno install --allow-scripts=npm:canvas
+  echo '{}' > deno.json
+  DENO_DIR="$srcdir/deno-cache" deno install
 }
 
 package() {

@@ -25,6 +25,12 @@ curl -fsSL -o "$APP/Contents/MacOS/yt-dlp" https://github.com/yt-dlp/yt-dlp/rele
 chmod +x "$APP/Contents/MacOS/yt-dlp"
 "$APP/Contents/MacOS/yt-dlp" --version
 
+# bgutil (PO token do YouTube: AV1 acima de 1080p): plugin + servidor + deno em Resources/bgutil
+case "$ARCH" in arm64) DENO_ALVO=aarch64-apple-darwin ;; *) DENO_ALVO=x86_64-apple-darwin ;; esac
+packaging/bgutil/preparar.sh "$APP/Contents/Resources/bgutil" "$DENO_ALVO"
+# assinatura ad-hoc do deno (o Apple Silicon recusa executável sem assinatura)
+codesign --force --sign - "$APP/Contents/Resources/bgutil/deno"
+
 # Ícone: SVG -> PNGs -> .icns
 ICONSET="$BUILD/telespec.iconset"
 rm -rf "$ICONSET"; mkdir -p "$ICONSET"

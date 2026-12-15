@@ -1,4 +1,4 @@
-# Monta o TeleSpec para Windows: TeleSpec.exe + libmpv-2.dll + yt-dlp.exe, instalador (Inno Setup)
+# Monta o TeleSpec para Windows: TeleSpec.exe + libmpv-2.dll + yt-dlp.exe + bgutil (PO token do YouTube), instalador (Inno Setup)
 # e zip portátil. Uso (Prompt do Visual Studio x64, com Rust e o gh logado): pwsh packaging/windows/build.ps1
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
@@ -39,6 +39,36 @@ Copy-Item "$root\target\release\telespec.exe" "$app\TeleSpec.exe"
 Copy-Item "$mpvDir\libmpv-2.dll" $app
 Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "$app\yt-dlp.exe"
 & "$app\yt-dlp.exe" --version
+
+# bgutil (PO token do YouTube: AV1 acima de 1080p): plugin do yt-dlp + servidor + deno, em bgutil\
+# (o servidor é só JavaScript/WASM, sem o módulo nativo canvas)
+$bgVer = "2.0.2"
+$bgSha = "1f2ae9ec39405b8e80397dfc2551f58deed09d8dff4b2b8fbc314df8e091c0a1"
+$bg = "$app\bgutil"
+$tmp = "$build\bgutil-tmp"
+if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+New-Item -ItemType Directory -Force $tmp, "$bg\plugins\bgutil", "$bg\server" | Out-Null
+Invoke-WebRequest -Uri "https://github.com/Brainicism/bgutil-ytdlp-pot-provider/archive/$bgVer/bgutil-$bgVer.tar.gz" -OutFile "$tmp\bgutil.tar.gz"
+if ((Get-FileHash "$tmp\bgutil.tar.gz" -Algorithm SHA256).Hash.ToLower() -ne $bgSha) { throw "SHA256 do bgutil não confere" }
+New-Item -ItemType Directory -Force "$tmp\src" | Out-Null
+tar -xzf "$tmp\bgutil.tar.gz" -C "$tmp\src" --strip-components=1
+if ($LASTEXITCODE) { throw "não deu para extrair o bgutil" }
+Invoke-WebRequest -Uri "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" -OutFile "$tmp\deno.zip"
+Expand-Archive "$tmp\deno.zip" -DestinationPath $bg -Force
+Copy-Item -Recurse "$tmp\src\plugin\yt_dlp_plugins" "$bg\plugins\bgutil\"
+Copy-Item -Recurse "$tmp\src\server\src" "$bg\server\"
+Copy-Item "$tmp\src\LICENSE" "$bg\LICENSE-bgutil"
+$pkg = Get-Content "$tmp\src\server\package.json" -Raw | ConvertFrom-Json
+$pkg.PSObject.Properties.Remove("devDependencies")
+$pkg.dependencies.PSObject.Properties.Remove("canvas")
+$pkg | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8NoBOM "$bg\server\package.json"
+Set-Content -Encoding ascii "$bg\server\deno.json" "{}"
+$env:DENO_DIR = "$tmp\deno-cache"
+Push-Location "$bg\server"
+& "$bg\deno.exe" install
+if ($LASTEXITCODE) { throw "deno install do bgutil falhou" }
+Pop-Location
+Remove-Item -Recurse -Force $tmp
 Write-Host "tamanho da pasta: $([math]::Round((Get-ChildItem $app -Recurse | Measure-Object Length -Sum).Sum / 1MB)) MB"
 
 # zip portátil
