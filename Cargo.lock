@@ -6704,7 +6704,7 @@ dependencies = [
 
 [[package]]
 name = "telespec"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "glow",
  "i-slint-backend-testing",
@@ -6728,7 +6728,7 @@ dependencies = [
 
 [[package]]
 name = "telespec-core"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "html-escape",
  "log",
@@ -6743,7 +6743,7 @@ dependencies = [
 
 [[package]]
 name = "telespec-kick"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "base64",
  "getrandom 0.3.4",
@@ -6761,7 +6761,7 @@ dependencies = [
 
 [[package]]
 name = "telespec-system"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm",
@@ -6788,7 +6788,7 @@ dependencies = [
 
 [[package]]
 name = "telespec-twitch"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "html-escape",
  "log",
@@ -6804,7 +6804,7 @@ dependencies = [
 
 [[package]]
 name = "telespec-ui"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "slint",
  "slint-build",
@@ -6812,7 +6812,7 @@ dependencies = [
 
 [[package]]
 name = "telespec-youtube"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "base64",
  "hex",

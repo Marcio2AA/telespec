@@ -190,7 +190,11 @@ impl Player {
         }
         let p = Player { id, h, rctx: ptr::null_mut() };
         let vol = format!("{volume:.0}");
-        let hwdec = std::env::var("TELESPEC_HWDEC").unwrap_or_else(|_| "auto-safe".into());
+        // Linux: decodifica na GPU sem cópia (VAAPI -> textura GL, com o display do Wayland).
+        // Windows/macOS: sem esse display a textura da GPU não chega ao OpenGL do Slint (no Windows o
+        // quadro ficava roxo e liso): decodifica na GPU e copia para a RAM, como o Palco fazia.
+        let hwdec = std::env::var("TELESPEC_HWDEC")
+            .unwrap_or_else(|_| if cfg!(target_os = "linux") { "auto-safe" } else { "auto-copy-safe" }.into());
         let debug = std::env::var_os("TELESPEC_DEBUG").is_some();
         for (k, v) in [
             ("vo", "libmpv"),
