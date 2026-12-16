@@ -8,7 +8,8 @@
 //! Suporta a família Firefox (Firefox, Zen, LibreWolf, Floorp, Waterfox; `cookies.sqlite` em texto
 //! puro) e a Chromium (Chrome, Chromium, Brave, Edge, Vivaldi, Opera; cookies cifrados com
 //! AES-128-CBC, chave "peanuts" (v10) ou a senha do chaveiro (v11)). Também acha perfis Flatpak.
-//! Só Linux por enquanto (o macOS do Palco não foi portado).
+//! Linux e Windows (no Windows, Firefox e família; Chrome/Edge só sem a criptografia presa ao app).
+//! O macOS ainda não.
 
 use std::collections::HashMap;
 use telespec_core::Res;
@@ -62,7 +63,11 @@ pub fn default_browser_name() -> String {
     {
         linux::default_browser_name()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        windows::default_browser_name()
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         "navegador padrão".into()
     }
@@ -74,9 +79,13 @@ pub fn read_default_browser_sessions() -> Res<Sessions> {
     {
         linux::read_default_browser_sessions()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
     {
-        Err("importar a sessão do navegador está disponível só no Linux por enquanto".into())
+        windows::read_default_browser_sessions()
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        Err("importar a sessão do navegador está disponível só no Linux e no Windows por enquanto".into())
     }
 }
 
@@ -148,6 +157,10 @@ fn chromium_plain(host: &str, mut raw: Vec<u8>) -> String {
         }
     }
 }
+
+#[cfg(windows)]
+#[path = "cookies_win.rs"]
+mod windows;
 
 #[cfg(target_os = "linux")]
 mod linux {
