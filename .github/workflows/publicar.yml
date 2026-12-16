@@ -1,0 +1,49 @@
+name: Publicar release
+
+# Publica uma release cujos pacotes já estão no rascunho (por ex. quando o job do macOS ficou na fila
+# e não dá para esperar): gera o manifesto assinado e publica nos dois repositórios.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag do rascunho a publicar (ex.: v1.0.1)'
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      NOTAS: "Pacote do Arch Linux (.pkg.tar.zst), AppImage (qualquer distro com glibc 2.39+) e Windows 10/11 64 bits (instalador .exe ou zip portátil). O pacote do macOS (.dmg, Apple Silicon) sai numa versão seguinte. O TeleSpec instalado pelo .exe, AppImage ou pacote do Arch se atualiza sozinho."
+    steps:
+      - uses: actions/checkout@v4
+      - name: baixa os pacotes do rascunho
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist/pacotes
+      - name: manifesto assinado das atualizações automáticas
+        env:
+          TELESPEC_UPDATE_KEY: ${{ secrets.TELESPEC_UPDATE_KEY }}
+          TELESPEC_SEM_MACOS: "1"
+        run: |
+          python3 -m pip install --quiet cryptography
+          python3 packaging/manifesto.py "$TAG" dist dist/update
+      - name: publica a release (repositório do código)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls -R dist
+          gh release upload "$TAG" dist/update/* --clobber -R "$GITHUB_REPOSITORY"
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest \
+            --title "TeleSpec $TAG" --notes "$NOTAS"
+      - name: publica a release pública (Marcio2AA/telespec-releases, de onde o app se atualiza)
+        env:
+          GH_TOKEN: ${{ secrets.TELESPEC_RELEASES_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::warning::sem TELESPEC_RELEASES_TOKEN: publique a release pública à mão"; exit 0; fi
+          gh release create "$TAG" dist/*/* -R Marcio2AA/telespec-releases \
+            --title "TeleSpec $TAG" --notes "$NOTAS"

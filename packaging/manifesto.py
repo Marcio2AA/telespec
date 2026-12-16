@@ -35,6 +35,9 @@ def main():
     files = {}
     for kind, pat in PATTERNS.items():
         found = sorted(dist.rglob(pat))
+        if not found and kind == "macos-arm64" and os.environ.get("TELESPEC_SEM_MACOS"):
+            print("aviso: sem pacote do macOS nesta versão")
+            continue
         if len(found) != 1:
             sys.exit(f"{kind}: esperava 1 arquivo {pat}, achei {len(found)}")
         f = found[0]
