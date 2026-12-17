@@ -2,7 +2,7 @@
 //! acham os textos da tela, clicam, digitam, conferem o estado e salvam prints.
 //!
 //! `TELESPEC_UITEST=<roteiro> TELESPEC_UITEST_DIR=<pasta dos prints> telespec`
-//! Roteiros: navegacao | player | dialogos | contas | atualizador | comentarios
+//! Roteiros: navegacao | player | dialogos | contas | atualizador | comentarios | campos
 
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -218,7 +218,11 @@ fn navegacao(s: &mut B) {
         .sleep(2000)
         .shot("kick-categoria-aberta")
         .sleep(5000) // a Kick limita pedidos seguidos (429)
-        .act("focar a busca", focus_search)
+        .act("focar a busca da barra lateral", |w| {
+            let e = search_input(w).ok_or("busca da barra lateral não está na tela")?;
+            click_el(w, &e);
+            Ok(())
+        })
         .typ("gaules")
         .key(Key::Return, "Enter")
         .wait("busca na Kick", 20000, |w| b(w).get_browse_kind() == "search" && !b(w).get_loading())
@@ -273,7 +277,11 @@ fn navegacao(s: &mut B) {
         .wait("Em alta do YouTube", 25000, |w| b(w).get_browse_kind() == "streams" && browse_ready(w))
         .sleep(2500)
         .shot("yt-em-alta")
-        .act("focar a busca", focus_search)
+        .act("focar a busca da barra lateral", |w| {
+            let e = search_input(w).ok_or("busca da barra lateral não está na tela")?;
+            click_el(w, &e);
+            Ok(())
+        })
         .typ("lofi girl")
         .key(Key::Return, "Enter")
         .wait("busca no YouTube", 25000, |w| b(w).get_browse_kind() == "search" && !b(w).get_loading())
@@ -538,6 +546,57 @@ fn dialogos(s: &mut B) {
     .sleep(1000)
     .shot("menu-avatar")
     .key(Key::Escape, "Esc");
+}
+
+fn search_input(w: &AppWindow) -> Option<ElementHandle> {
+    w.root_element()
+        .query_descendants()
+        .match_accessible_role(i_slint_backend_testing::AccessibleRole::TextInput)
+        .find_all()
+        .into_iter()
+        .filter(|e| visible(e, w) && e.absolute_position().x < 250.0)
+        .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
+}
+
+thread_local! {
+    static H0: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// Campos de texto crescem com o texto e Enter continua confirmando (sem quebrar linha).
+fn campos(s: &mut B) {
+    const LONGO: &str = "um texto bem comprido para ver se a caixa de busca cresce e mostra tudo o que foi escrito sem esconder nada atras";
+    s.wait("app pronto", 30000, |w| b(w).get_ready())
+        .act("focar a busca da barra lateral", |w| {
+            let e = search_input(w).ok_or("busca da barra lateral não está na tela")?;
+            click_el(w, &e);
+            Ok(())
+        })
+        .sleep(300)
+        .act("altura com uma linha", |w| {
+            let e = search_input(w).ok_or("busca sumiu")?;
+            H0.with(|h| h.set(e.size().height));
+            Ok(())
+        })
+        .typ(LONGO)
+        .sleep(400)
+        .shot("campo-busca-longo")
+        .check("a busca cresceu com o texto", |w| {
+            search_input(w).is_some_and(|e| e.size().height > H0.with(|h| h.get()) * 1.8)
+        })
+        .key(Key::Return, "Enter")
+        .sleep(500)
+        .check("Enter não quebrou linha", |w| {
+            search_input(w).is_some_and(|e| !e.accessible_value().unwrap_or_default().contains('\n'))
+        })
+        .act("abrir o diálogo de adicionar", |w| {
+            w.global::<Nav>().set_dialog("picker".into());
+            Ok(())
+        })
+        .sleep(800)
+        .typ(LONGO)
+        .sleep(600)
+        .shot("campo-dialogo-longo")
+        .key(Key::Escape, "Esc");
 }
 
 thread_local! {
@@ -809,7 +868,11 @@ fn twitch(s: &mut B) {
         .wait("lives da categoria", 20000, |w| b(w).get_browse_kind() == "streams" && b(w).get_browse_game_id() != "" && browse_ready(w))
         .sleep(2000)
         .shot("twitch-categoria-aberta")
-        .act("focar a busca", focus_search)
+        .act("focar a busca da barra lateral", |w| {
+            let e = search_input(w).ok_or("busca da barra lateral não está na tela")?;
+            click_el(w, &e);
+            Ok(())
+        })
         .typ("gaules")
         .key(Key::Return, "Enter")
         .wait("busca na Twitch", 20000, |w| b(w).get_browse_kind() == "search" && !b(w).get_loading())
@@ -848,6 +911,7 @@ pub fn start(w: &AppWindow) -> Option<slint::Timer> {
         "chat" => chat(&mut s),
         "twitch" => twitch(&mut s),
         "comentarios" => comentarios(&mut s),
+        "campos" => campos(&mut s),
         _ => {
             println!("UITEST roteiro desconhecido: {name}");
             return None;

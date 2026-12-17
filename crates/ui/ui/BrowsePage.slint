@@ -490,7 +490,7 @@ component ChannelView inherits Rectangle {
             TField {
                 placeholder: "Buscar por assunto neste canal (Enter)";
                 focus-color: Theme.platform-color("youtube");
-                height: 38px;
+                base-height: 38px;
                 accepted(t) => {
                     Backend.yt-channel-search(t);
                 }
@@ -642,7 +642,7 @@ export component BrowsePage inherits Rectangle {
         if Backend.platform == "youtube" && root.kind != "ytchannel": TField {
             placeholder: "Buscar por assunto no YouTube";
             focus-color: Theme.platform-color("youtube");
-            height: 38px;
+            base-height: 38px;
             accepted(t) => {
                 Backend.search(t);
             }

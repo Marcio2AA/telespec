@@ -293,14 +293,15 @@ export component CommentsPanel inherits Rectangle {
         }
 
         Rectangle {
-            height: 64px;
+            height: input.height + 20px;
             input := TField {
                 x: 10px;
                 y: 10px;
                 width: parent.width - 20px;
-                height: parent.height - 20px;
+                base-height: 44px;
                 enabled: root.can-type;
                 max-length: 10000;
+                allow-newline: true;
                 focus-color: Theme.youtube;
                 placeholder: Backend.comments-disabled ? "Comentários desativados"
                     : !Backend.yt-account ? "Entre com o YouTube para comentar"

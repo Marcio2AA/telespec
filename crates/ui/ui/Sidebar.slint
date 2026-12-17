@@ -452,10 +452,9 @@ export component Sidebar inherits Rectangle {
 
         // ---- busca
         Rectangle {
-            height: 42px;
+            height: search.height + 2px;
             search := TField {
                 y: 2px;
-                height: 40px;
                 left-pad: 32px;
                 placeholder: "Buscar " + root.in-plat(root.plat);
                 accepted(t) => {
@@ -468,6 +467,8 @@ export component Sidebar inherits Rectangle {
                 }
                 Text {
                     x: 11px;
+                    // na altura da primeira linha, mesmo com o campo crescido
+                    y: (40px - self.height) / 2;
                     text: "⌕";
                     color: Theme.text-faint;
                     font-size: 17px;

@@ -24,6 +24,9 @@ export component Busy inherits Rectangle {
 }
 
 // Campo de texto (TextField com fundo escuro e borda que acende no foco).
+// Quebra a linha sozinho e cresce com o texto (até grow-max; depois rola até o cursor).
+// Enter confirma (accepted); com allow-newline, Shift+Enter quebra a linha.
+// Senhas continuam numa linha só.
 export component TField inherits Rectangle {
     in-out property <string> text <=> ti.text;
     in property <string> placeholder;
@@ -36,6 +39,11 @@ export component TField inherits Rectangle {
     in property <bool> enabled: true;
     in property <length> left-pad: 12px;
     in property <length> font-size: 14px;
+    // altura com uma linha e altura máxima ao crescer
+    in property <length> base-height: 40px;
+    in property <length> grow-max: 150px;
+    // Shift+Enter quebra a linha (comentários); sem isso Enter e Shift+Enter confirmam
+    in property <bool> allow-newline;
     // limite de caracteres (0 = sem limite): corta o excesso ao digitar
     in property <int> max-length: 0;
     out property <bool> has-focus: ti.has-focus;
@@ -50,19 +58,23 @@ export component TField inherits Rectangle {
         ti.clear-focus();
     }
 
-    height: 40px;
+    // folga em cima e embaixo quando o texto tem mais de uma linha
+    property <length> vpad: 10px;
+    height: root.password ? root.base-height
+        : min(root.grow-max, max(root.base-height, ti.preferred-height + 2 * root.vpad));
     border-radius: 6px;
     background: Theme.surface2;
     border-color: ti.has-focus ? root.focus-color : Theme.border;
     border-width: ti.has-focus || root.thick-border ? 2px : 1px;
     opacity: root.enabled ? 1 : 0.6;
+    clip: true;
 
     @children
 
     if ti.text == "": Text {
         x: root.left-pad;
         width: root.width - root.left-pad - 10px;
-        height: root.height;
+        height: root.base-height;
         text: root.placeholder;
         color: Theme.text-faint;
         font-size: root.font-size;
@@ -75,6 +87,14 @@ export component TField inherits Rectangle {
         width: root.width - root.left-pad - 10px;
         height: root.height;
         enabled: root.enabled;
+        // Enter confirma antes de o TextInput (multilinha) virar quebra de linha
+        capture-key-pressed(e) => {
+            if e.text == Key.Return && !(e.modifiers.shift && root.allow-newline && !root.password) {
+                root.accepted(ti.text);
+                return accept;
+            }
+            reject
+        }
         key-pressed(e) => {
             if e.text == Key.Escape {
                 ti.clear-focus();
@@ -83,34 +103,41 @@ export component TField inherits Rectangle {
             }
             reject
         }
-        ti := TextInput {
+        flick := Flickable {
             width: parent.width;
             height: parent.height;
-            enabled: root.enabled;
-            single-line: true;
-            vertical-alignment: center;
-            color: Theme.text;
-            font-size: root.font-size;
-            font-family: root.mono ? "monospace" : "";
-            input-type: root.password ? InputType.password : InputType.text;
-            selection-background-color: Theme.accent;
-            accepted => {
-                root.accepted(self.text);
-            }
-            edited => {
-                if root.max-length > 0 && self.text.character-count > root.max-length {
-                    // sem substring no Slint: desfaz a última digitação que passou do limite
-                    self.text = root.last-ok;
+            content-width: self.width;
+            content-height: max(self.height, ti.height + 2 * root.vpad);
+            ti := TextInput {
+                width: parent.width;
+                // uma linha: centrado na altura mínima; várias: a partir da folga de cima
+                y: max(root.vpad, (root.base-height - self.height) / 2);
+                height: self.preferred-height;
+                enabled: root.enabled;
+                single-line: root.password;
+                wrap: root.password ? no-wrap : word-wrap;
+                color: Theme.text;
+                font-size: root.font-size;
+                font-family: root.mono ? "monospace" : "";
+                input-type: root.password ? InputType.password : InputType.text;
+                selection-background-color: Theme.accent;
+                accepted => {
+                    root.accepted(self.text);
                 }
-                root.last-ok = self.text;
-                root.edited(self.text);
+                edited => {
+                    if root.max-length > 0 && self.text.character-count > root.max-length {
+                        // sem substring no Slint: desfaz a última digitação que passou do limite
+                        self.text = root.last-ok;
+                    }
+                    root.last-ok = self.text;
+                    root.edited(self.text);
+                }
             }
         }
     }
     property <string> last-ok;
 }
 
-// Controle deslizante (Slider) com trilho e alça desenhados à mão.
 export component TSlider inherits Rectangle {
     in property <float> minimum: 0;
     in property <float> maximum: 100;
