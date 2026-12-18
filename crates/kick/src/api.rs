@@ -478,7 +478,10 @@ fn followed_pages(session_token: &str, max_pages: usize) -> Res<Vec<Item>> {
         let r = send(&h, None)?;
         let code = r.status().as_u16();
         let text = r.text().unwrap_or_default();
-        log::info!(
+        // a lista se renova a cada 2 min: no log normal só as falhas
+        let level = if code == 200 { log::Level::Debug } else { log::Level::Info };
+        log::log!(
+            level,
             "seguidos da Kick: {url} com {} ({}) -> {code} {}",
             names.join("+"),
             if has_origin {
@@ -541,7 +544,7 @@ fn followed_pages(session_token: &str, max_pages: usize) -> Res<Vec<Item>> {
                 }
                 _ => "nenhum".into(),
             };
-            log::info!("seguidos da Kick: formato {shape}; 1º item: {first}");
+            log::debug!("seguidos da Kick: formato {shape}; 1º item: {first}");
         }
         out.extend(parse_followed_items(&items, &mut seen));
         cursor = next_cursor(&data);

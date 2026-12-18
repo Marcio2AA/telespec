@@ -187,6 +187,8 @@ impl Player {
         let was_playing = self.playing();
         for ev in self.mpv.drain_events() {
             match ev {
+                // as lives do YouTube repetem o cabeçalho em cada segmento: vários avisos inofensivos a cada 2 s
+                PlayerEvent::Log(l) if l.contains("Found duplicated MOOV Atom") => log::debug!("mpv {}: {l}", self.mpv.id),
                 PlayerEvent::Log(l) => log::info!("mpv {}: {l}", self.mpv.id),
                 PlayerEvent::Prop(name, val) => {
                     c.state = true;

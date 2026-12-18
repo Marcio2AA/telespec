@@ -672,7 +672,9 @@ pub fn video_status(video_id: &str, need_channel: bool) -> Res<VideoStatus> {
             Ok(Some(r)) => r,
         };
         if !errors.is_empty() {
-            log::info!("estado de {video_id} veio de {name} ({})", errors.join("; "));
+            // "player" anônimo sem dados é o normal hoje e se repete por canal a cada 2 min
+            let level = if errors == ["player: sem dados"] { log::Level::Debug } else { log::Level::Info };
+            log::log!(level, "estado de {video_id} veio de {name} ({})", errors.join("; "));
         }
         let mut st = raw.st;
         if !st.live && raw.is_final {
