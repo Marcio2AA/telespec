@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag }}
-      NOTAS: "Pacote do Arch Linux (.pkg.tar.zst), AppImage (qualquer distro com glibc 2.39+) e Windows 10/11 64 bits (instalador .exe ou zip portátil). O pacote do macOS (.dmg, Apple Silicon) sai numa versão seguinte. O TeleSpec instalado pelo .exe, AppImage ou pacote do Arch se atualiza sozinho."
+      NOTAS: "Pacote do Arch Linux (.pkg.tar.zst), RPM do Fedora 45 (usa o mpv do sistema), AppImage (qualquer distro com glibc 2.39+) e Windows 10/11 64 bits (instalador .exe ou zip portátil). O pacote do macOS (.dmg, Apple Silicon) sai numa versão seguinte. O TeleSpec instalado pelo .exe, AppImage, RPM ou pacote do Arch se atualiza sozinho."
     steps:
       - uses: actions/checkout@v4
       - name: baixa os pacotes do rascunho

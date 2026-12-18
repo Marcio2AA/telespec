@@ -1,5 +1,5 @@
 # Pacote do Fedora para o TeleSpec, com o mpv e o ffmpeg do sistema.
-# Compile com packaging/fedora/build.sh (contêiner podman; precisa de rede para o cargo e o bgutil).
+# Compile com packaging/fedora/build.sh (contêiner podman, ou o job "Fedora" do CI; precisa de rede para o cargo e o bgutil).
 # O app da Kick embutido vem de TELESPEC_KICK_CLIENT_ID/SECRET no ambiente (fora do git).
 %global debug_package %{nil}
 # o deno, o bgutil e o yt-dlp vão como vieram: sem strip, sem compilar .py e sem dependências tiradas deles
@@ -11,8 +11,8 @@
 %global _build_id_links none
 
 Name:           telespec
-Version:        1.0.5
-Release:        2%{?dist}
+Version:        1.0.6
+Release:        1%{?dist}
 Summary:        Player nativo de lives da Twitch, da Kick e do YouTube
 License:        LicenseRef-custom
 URL:            https://github.com/Marcio2AA/telespec-releases

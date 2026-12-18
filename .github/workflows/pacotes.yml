@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       so:
-        description: 'Só uma plataforma (teste): arch, appimage, windows ou macos; vazio = todas'
+        description: 'Só uma plataforma (teste): arch, fedora, appimage, windows ou macos; vazio = todas'
         type: string
         default: ''
 
@@ -72,6 +72,46 @@ jobs:
           name: arch
           retention-days: 1
           path: packaging/arch/*.pkg.tar.zst
+
+  fedora:
+    name: Fedora
+    needs: prepara
+    if: ${{ !cancelled() && needs.prepara.result != 'failure' && (inputs.so == '' || inputs.so == 'fedora') }}
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+      - uses: actions/checkout@v4
+      - name: build (rpmbuild)
+        env:
+          DENTRO: 1
+        run: packaging/fedora/build.sh
+      - name: instala e confere
+        run: |
+          # com o yt-dlp do Fedora junto: o app tem que usar o do pacote, que traz o yt-dlp-ejs
+          dnf install -y yt-dlp gh build/telespec-*.x86_64.rpm
+          rpm -q telespec mpv-libs
+          ldd /usr/bin/telespec | grep -E "mpv|not found"
+          ! ldd /usr/bin/telespec | grep -q "not found"
+          /usr/lib/telespec/yt-dlp -v --ignore-config --js-runtimes deno:/usr/lib/telespec/bgutil/deno > yt.txt 2>&1 || true
+          grep -E "JS runtimes: deno" yt.txt
+          grep -oE "yt_dlp_ejs-[0-9.]+" yt.txt
+          if [ -n "$TELESPEC_KICK_CLIENT_ID" ] && grep -qF -e "$TELESPEC_KICK_CLIENT_ID" /usr/bin/telespec; then
+            echo "credencial da Kick: no binário"
+          else
+            echo "::error::RPM sem a credencial da Kick"; exit 1
+          fi
+      - name: envia para o rascunho da release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" build/telespec-*.x86_64.rpm --clobber -R "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        continue-on-error: true
+        with:
+          name: fedora
+          retention-days: 1
+          path: build/telespec-*.x86_64.rpm
 
   appimage:
     name: AppImage
@@ -202,10 +242,10 @@ jobs:
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [arch, appimage, windows, macos]
+    needs: [arch, fedora, appimage, windows, macos]
     runs-on: ubuntu-latest
     env:
-      NOTAS: "Pacote do Arch Linux (.pkg.tar.zst), AppImage (qualquer distro com glibc 2.39+), Windows 10/11 64 bits (instalador .exe ou zip portátil) e macOS 15+ com Apple Silicon (.dmg; na 1ª vez: botão direito no app → Abrir). O TeleSpec instalado pelo .exe, .dmg, AppImage ou pacote do Arch se atualiza sozinho."
+      NOTAS: "Pacote do Arch Linux (.pkg.tar.zst), RPM do Fedora 45 (usa o mpv do sistema), AppImage (qualquer distro com glibc 2.39+), Windows 10/11 64 bits (instalador .exe ou zip portátil) e macOS 15+ com Apple Silicon (.dmg; na 1ª vez: botão direito no app → Abrir). O TeleSpec instalado pelo .exe, .dmg, AppImage, RPM ou pacote do Arch se atualiza sozinho."
     steps:
       - uses: actions/checkout@v4
       - name: baixa os pacotes do rascunho

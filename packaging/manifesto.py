@@ -40,10 +40,6 @@ def main():
         if not found and kind == "macos-arm64" and os.environ.get("TELESPEC_SEM_MACOS"):
             print("aviso: sem pacote do macOS nesta versão")
             continue
-        if not found and kind == "fedora-x86_64":
-            # é compilado à mão (packaging/fedora/build.sh), fora do CI
-            print("aviso: sem o RPM do Fedora nesta versão")
-            continue
         if len(found) != 1:
             sys.exit(f"{kind}: esperava 1 arquivo {pat}, achei {len(found)}")
         f = found[0]
