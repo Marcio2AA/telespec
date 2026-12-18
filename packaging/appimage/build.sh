@@ -48,6 +48,22 @@ mkdir -p "$APPDIR/usr/lib/fallback"
 for l in libva.so.2 libva-drm.so.2 libva-x11.so.2 libva-wayland.so.2 libvdpau.so.1; do
   cp -L "/usr/lib/x86_64-linux-gnu/$l" "$APPDIR/usr/lib/fallback/"
 done
+# O linuxdeploy só põe RUNPATH no que ele mesmo copia, e o RUNPATH do binário não vale para as
+# dependências das bibliotecas: sem isto a libjack procura a libdb só no sistema (o Fedora não a tem).
+for l in libjack.so.0 libusb-1.0.so.0 libzstd.so.1; do
+  patchelf --set-rpath '$ORIGIN' "$APPDIR/usr/lib/$l"
+done
+for f in "$APPDIR"/usr/lib/fallback/*; do patchelf --set-rpath '$ORIGIN:$ORIGIN/..' "$f"; done
+echo "== conferindo: biblioteca embutida que precisa de outra embutida tem de ter RUNPATH"
+ruim=0
+for f in "$APPDIR"/usr/lib/*.so* "$APPDIR"/usr/lib/fallback/*; do
+  dyn=$(readelf -d "$f")
+  case $dyn in *'$ORIGIN'*) continue ;; esac
+  for n in $(sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' <<<"$dyn"); do
+    if [ -e "$APPDIR/usr/lib/$n" ]; then echo "sem RUNPATH: ${f#"$APPDIR"/} -> $n"; ruim=1; fi
+  done
+done
+[ "$ruim" = 0 ] || exit 1
 readelf -d "$APPDIR/usr/bin/telespec" | grep -E "RUNPATH|RPATH"
 ls "$APPDIR/usr/lib" | head -100
 

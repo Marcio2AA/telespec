@@ -84,7 +84,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libmpv-dev libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-0 \
-            xvfb xauth libgl1-mesa-dri libegl1 libopengl0 file librsvg2-bin
+            xvfb xauth libgl1-mesa-dri libegl1 libopengl0 file librsvg2-bin patchelf
       - name: build
         run: packaging/appimage/build.sh
       - name: teste (abre o app e toca uma live)
@@ -92,6 +92,7 @@ jobs:
           # tira do sistema o que o AppImage embute, para provar que ele não depende disso
           sudo rm -f /usr/lib/x86_64-linux-gnu/libmpv.so* /usr/lib/x86_64-linux-gnu/libjack.so* \
                      /usr/lib/x86_64-linux-gnu/libusb-1.0.so* /usr/lib/x86_64-linux-gnu/libva*.so* \
+                     /usr/lib/x86_64-linux-gnu/libdb-5.3.so* \
                      /usr/lib/x86_64-linux-gnu/libvdpau.so*
           packaging/appimage/smoke.sh build/TeleSpec-*-x86_64.AppImage build
       - uses: actions/upload-artifact@v4
