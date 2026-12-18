@@ -216,7 +216,10 @@ impl Player {
             // live não precisa do cache padrão de 150 MiB
             ("demuxer-max-bytes", "32MiB"),
             ("demuxer-max-back-bytes", "8MiB"),
-            ("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"),
+            // sem "stream-lavf-o=reconnect=1": o mpv já reconecta sozinho nos arquivos diretos, e essa opção
+            // vale também para as playlists e os segmentos do HLS. No ffmpeg 6.1 (o do AppImage) toda
+            // resposta sem tamanho ("chunked") parecia ter caído no fim, e cada pedaço esperava
+            // 0+1+3 s para "reconectar": as lives travavam e o YouTube ficava sem imagem
             // scripts embutidos que o TeleSpec não usa (cada um é uma thread parada + memória)
             ("load-stats-overlay", "no"),
             ("load-console", "no"),

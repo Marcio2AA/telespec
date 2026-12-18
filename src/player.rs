@@ -124,8 +124,17 @@ impl Player {
         let (u, bitrate) = u.split_once("#ts-hls-bitrate=").unwrap_or((u, ""));
         let start = start.split('#').next().unwrap_or("");
         let mut opts = vec!["pause=no".to_string(), "cache=yes".to_string()]; // live: sem cache a Twitch trava (medido)
+        // YouTube (é quem põe estas marcas): uma conexão por segmento. Reaproveitando a conexão, o
+        // ffmpeg 6.1 (o do AppImage) se perde depois de uma resposta "chunked" (os segmentos mais novos
+        // vêm assim) e em metade das aberturas a live ficava sem som, sem imagem ou carregando para
+        // sempre. Na Twitch e na Kick isso não acontece, e conexão nova a cada 2 s só atrasaria.
+        let mut lavf = Vec::new();
         if !start.is_empty() && start.chars().all(|c| c.is_ascii_digit()) {
-            opts.push(format!("demuxer-lavf-o={}", quote(&format!("live_start_index=-{start}"))));
+            lavf.push(format!("live_start_index=-{start}"));
+        }
+        if !start.is_empty() || !bitrate.is_empty() {
+            lavf.push("http_persistent=0".to_string());
+            opts.push(format!("demuxer-lavf-o={}", quote(&lavf.join(","))));
         }
         let br = if !bitrate.is_empty() && bitrate.chars().all(|c| c.is_ascii_digit()) { bitrate } else { "max" };
         opts.push(format!("hls-bitrate={br}"));

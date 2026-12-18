@@ -17,7 +17,7 @@
 use crate::api::{UA, net_kind, num, vs};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use telespec_core::util::{Res, now, rand_u64};
 
@@ -28,6 +28,10 @@ pub const HEAD_CACHE: f64 = 1.0;
 /// segundos atrás do "ao vivo": lives de latência ultrabaixa têm pedaços de 1 s, e começar só
 /// 3 pedaços atrás (padrão do mpv) travava a cada atraso do YouTube
 pub const FOLGA: f64 = 10.0;
+/// quanto uma playlist espera pelos links novos (cabe na folga; o yt-dlp leva uns 3 s)
+const REFRESH_WAIT: Duration = Duration::from_secs(9);
+/// intervalo mínimo entre duas renovações, se os links novos também forem recusados
+const REFRESH_GAP: f64 = 5.0;
 
 /// Pede links novos dos formatos DASH (ex.: `resolve(info).dash`) quando os atuais expiram.
 pub type Refresh = Arc<dyn Fn() -> Res<Vec<Value>> + Send + Sync>;
@@ -46,6 +50,8 @@ struct Head {
     head: i64,
     head_at: f64,
     refreshing: bool,
+    /// fim da última renovação
+    refreshed_at: f64,
 }
 
 /// Uma live aberta na ponte (uma qualidade de vídeo + o áudio).
@@ -56,6 +62,8 @@ pub struct DashSession {
     refresh_fn: Refresh,
     links: Mutex<Links>,
     head: Mutex<Head>,
+    /// avisa o fim de uma renovação
+    refreshed: Condvar,
     http: reqwest::blocking::Client,
 }
 
@@ -71,7 +79,8 @@ impl DashSession {
             audio_id: audio_id.to_string(),
             refresh_fn: refresh,
             links: Mutex::new(Links::default()),
-            head: Mutex::new(Head { head: 0, head_at: 0.0, refreshing: false }),
+            head: Mutex::new(Head { head: 0, head_at: 0.0, refreshing: false, refreshed_at: 0.0 }),
+            refreshed: Condvar::new(),
             http: reqwest::blocking::Client::builder()
                 .user_agent(UA)
                 .timeout(Duration::from_secs(10))
@@ -107,14 +116,17 @@ impl DashSession {
                 return None;
             }
         };
+        let code = r.status().as_u16();
+        // antes de olhar o número: o 403 de link recusado TAMBÉM traz o X-Head-Seqnum. O YouTube recusa
+        // parte das sessões ~30 s depois de abrir, e sem renovar a live parava de vez
+        if matches!(code, 403 | 404 | 410) {
+            log::info!("links do YouTube recusados ({code}): pedindo novos");
+            self.refresh_async();
+        }
         let seq = r.headers().get("X-Head-Seqnum").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         if !seq.is_empty() && seq.chars().all(|c| c.is_ascii_digit()) {
             // alguns clientes dão 500 no HEAD mas mandam o número
             return seq.parse().ok();
-        }
-        let code = r.status().as_u16();
-        if matches!(code, 403 | 404 | 410) {
-            self.refresh_async();
         }
         log::info!("sem X-Head-Seqnum ({code})");
         None
@@ -144,7 +156,7 @@ impl DashSession {
     fn refresh_async(self: &Arc<Self>) {
         {
             let mut h = self.head.lock().unwrap();
-            if h.refreshing {
+            if h.refreshing || now() - h.refreshed_at < REFRESH_GAP {
                 return;
             }
             h.refreshing = true;
@@ -153,12 +165,22 @@ impl DashSession {
         std::thread::spawn(move || {
             match (me.refresh_fn)() {
                 Ok(fmts) => {
-                    me.set_formats(&fmts);
-                    log::info!("links do YouTube renovados");
+                    // sem a qualidade que está tocando, os links velhos ainda são melhores que nenhum
+                    let tem = |id: &str| id.is_empty() || fmts.iter().any(|f| vs(&f["format_id"]) == id);
+                    if tem(&me.video_id) && tem(&me.audio_id) {
+                        me.set_formats(&fmts);
+                        log::info!("links do YouTube renovados");
+                    } else {
+                        log::info!("renovar links: a qualidade atual não veio");
+                    }
                 }
                 Err(e) => log::info!("renovar links: {e}"),
             }
-            me.head.lock().unwrap().refreshing = false;
+            let mut h = me.head.lock().unwrap();
+            h.refreshing = false;
+            h.refreshed_at = now();
+            drop(h);
+            me.refreshed.notify_all();
         });
     }
 
@@ -194,6 +216,8 @@ impl DashSession {
     /// Playlist de mídia ("v" ou "a"): os últimos WINDOW segmentos. None = ainda sem dados.
     pub fn media(self: &Arc<Self>, which: &str) -> Option<String> {
         let head = self.head();
+        // links recusados: espera os novos, senão o mpv pularia os segmentos (403)
+        let _ = self.refreshed.wait_timeout_while(self.head.lock().unwrap(), REFRESH_WAIT, |h| h.refreshing).unwrap();
         let (base, d) = {
             let l = self.links.lock().unwrap();
             (if which == "v" { l.video_url.clone() } else { l.audio_url.clone() }, l.duration)
@@ -247,7 +271,9 @@ fn handle(req: tiny_http::Request, sessions: &Sessions) {
         Some(b) => {
             let h1 = tiny_http::Header::from_bytes("Content-Type", "application/vnd.apple.mpegurl").unwrap();
             let h2 = tiny_http::Header::from_bytes("Cache-Control", "no-cache").unwrap();
-            req.respond(tiny_http::Response::from_string(b).with_header(h1).with_header(h2))
+            // sempre com Content-Length: acima de 32 KB o tiny_http mandaria "chunked", e a playlist
+            // de vídeo passa disso (links longos); ver o reconnect em src/mpv.rs
+            req.respond(tiny_http::Response::from_string(b).with_chunked_threshold(usize::MAX).with_header(h1).with_header(h2))
         }
     };
 }
@@ -327,14 +353,54 @@ mod tests {
         // playlist de mídia com o número do segmento já conhecido (sem ir ao YouTube)
         let id = url.split('/').nth_back(1).unwrap().to_string();
         let sess = bridge.sessions.lock().unwrap().get(&id).cloned().unwrap();
-        *sess.head.lock().unwrap() = Head { head: 100, head_at: now() + 60.0, refreshing: false };
+        *sess.head.lock().unwrap() = Head { head: 100, head_at: now() + 60.0, refreshing: false, refreshed_at: 0.0 };
         let v = reqwest::blocking::get(url.replace("master", "v")).unwrap().text().unwrap();
         assert!(v.contains("#EXT-X-MEDIA-SEQUENCE:71"));
         assert!(v.contains("https://v?x=1&sq=100"));
         assert!(v.contains("#EXTINF:1.000,"));
+        // links longos (> 32 KB de playlist): tem de vir com Content-Length, nunca "chunked"
+        sess.links.lock().unwrap().video_url = format!("https://v?x={}", "1".repeat(2000));
+        let r = reqwest::blocking::get(url.replace("master", "v")).unwrap();
+        assert!(r.headers().get("transfer-encoding").is_none());
+        assert!(r.content_length().unwrap() > 32 * 1024);
         bridge.close(&url);
         assert_eq!(reqwest::blocking::get(&url).unwrap().status().as_u16(), 404);
         bridge.shutdown();
+    }
+
+    /// Link recusado (403, mas com o número do segmento): a playlist já sai com os links novos.
+    #[test]
+    fn renova_links_recusados() {
+        let yt = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+        let base = format!("http://127.0.0.1:{}", yt.server_addr().to_ip().unwrap().port());
+        let srv = yt.clone();
+        std::thread::spawn(move || {
+            for req in srv.incoming_requests() {
+                let code = if req.url().starts_with("/velho") { 403 } else { 200 };
+                let h = tiny_http::Header::from_bytes("X-Head-Seqnum", "50").unwrap();
+                let _ = req.respond(tiny_http::Response::empty(code).with_header(h));
+            }
+        });
+        let fmts = |n: &str| {
+            vec![
+                json!({"format_id": "299", "url": format!("{base}/{n}?v=1"), "target_duration": 5}),
+                json!({"format_id": "140", "url": format!("{base}/{n}?a=1")}),
+            ]
+        };
+        let novos = fmts("novo");
+        let s = DashSession::new(
+            &fmts("velho"),
+            "299",
+            "140",
+            Arc::new(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                Ok(novos.clone())
+            }),
+        );
+        let v = s.media("v").unwrap();
+        assert!(v.contains("/novo?v=1&sq=50") && !v.contains("velho"), "{v}");
+        assert!(s.media("a").unwrap().contains("/novo?a=1&sq=50"));
+        yt.unblock();
     }
 
     #[test]

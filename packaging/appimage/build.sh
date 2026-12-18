@@ -77,9 +77,11 @@ has_sys() { for d in /usr/lib64 /usr/lib /usr/lib/x86_64-linux-gnu /lib/x86_64-l
               [ -e "$d/$1" ] && return 0; done; return 1; }
 if ! { has_sys libva-drm.so.2 && has_sys libvdpau.so.1; }; then
   export LD_LIBRARY_PATH="$HERE/usr/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-fi
-if [ -z "${LIBVA_DRIVERS_PATH:-}" ]; then
-  export LIBVA_DRIVERS_PATH="/usr/lib/dri:/usr/lib64/dri:/usr/lib/x86_64-linux-gnu/dri:/run/opengl-driver/lib/dri"
+  # só a libva de reserva (do Ubuntu) precisa saber onde ficam os drivers; a do sistema já sabe, e
+  # forçar a lista escondia o driver com H.264 do RPM Fusion (dri-freeworld) no Fedora
+  if [ -z "${LIBVA_DRIVERS_PATH:-}" ]; then
+    export LIBVA_DRIVERS_PATH="/usr/lib64/dri-nonfree:/usr/lib64/dri-freeworld:/usr/lib64/dri:/usr/lib/x86_64-linux-gnu/dri:/usr/lib/dri:/run/opengl-driver/lib/dri"
+  fi
 fi
 exec "$HERE/usr/bin/telespec" "$@"
 RUN
