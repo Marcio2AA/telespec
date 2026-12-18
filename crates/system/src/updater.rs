@@ -12,6 +12,7 @@
 //! * macos-arm64: troca o TeleSpec.app pelo do .dmg novo e reabre;
 //! * appimage-x86_64: troca o arquivo .AppImage e reabre;
 //! * arch-x86_64: instala o .pkg.tar.zst com `pkexec pacman -U` (o pacman pede a senha) e reabre;
+//! * fedora-x86_64: instala o .rpm com `pkexec dnf install` e reabre;
 //! * o resto (Nix, zip portátil, código-fonte) só avisa: quem atualiza é o gerenciador de pacotes.
 //!
 //! Teste: TELESPEC_UPDATE_URL=<base> (no lugar de https://github.com/<repo>/releases),
@@ -141,17 +142,30 @@ pub fn install_kind() -> String {
         if is_pacman_package(&exe) {
             return "arch-x86_64".into();
         }
+        if is_rpm_package(&exe) {
+            return "fedora-x86_64".into();
+        }
     }
     String::new()
 }
 
 /// O executável foi instalado pelo pacman (Arch)?
 fn is_pacman_package(exe: &Path) -> bool {
-    if !Path::new("/usr/bin/pacman").exists() || !exe.starts_with("/usr/") {
+    owned_by("/usr/bin/pacman", "-Qqo", exe)
+}
+
+/// O executável foi instalado por um .rpm, num sistema com dnf (Fedora)?
+fn is_rpm_package(exe: &Path) -> bool {
+    Path::new("/usr/bin/dnf").exists() && owned_by("/usr/bin/rpm", "-qf", exe)
+}
+
+/// O gerenciador de pacotes `tool` diz que `exe` é de algum pacote?
+fn owned_by(tool: &str, query: &str, exe: &Path) -> bool {
+    if !Path::new(tool).exists() || !exe.starts_with("/usr/") {
         return false;
     }
-    std::process::Command::new("/usr/bin/pacman")
-        .arg("-Qqo")
+    std::process::Command::new(tool)
+        .arg(query)
         .arg(exe)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -420,7 +434,8 @@ impl Updater {
             "windows-installer" => apply_windows(path),
             "macos-arm64" => apply_mac(path),
             "appimage-x86_64" => apply_appimage(path),
-            "arch-x86_64" => apply_arch(path),
+            "arch-x86_64" => apply_package(&["pacman", "-U", "--noconfirm"], path),
+            "fedora-x86_64" => apply_package(&["dnf", "install", "-y"], path),
             other => Err(format!("tipo de pacote sem instalação automática: {other}")),
         }
     }
@@ -501,12 +516,12 @@ fn apply_appimage(new: &Path) -> Res<()> {
     relaunch_after_exit(&target)
 }
 
-/// Arch: o pacote já vem pronto da release (o CI roda o makepkg); o pacman instala com a senha
-/// pedida pelo pkexec.
+/// Arch e Fedora: o pacote já vem pronto da release (e já conferido pelo SHA-256 do manifesto
+/// assinado); o gerenciador do sistema (`tool`) instala com a senha pedida pelo pkexec.
 #[cfg(unix)]
-fn apply_arch(pkg: &Path) -> Res<()> {
+fn apply_package(tool: &[&str], pkg: &Path) -> Res<()> {
     let status = std::process::Command::new("pkexec")
-        .args(["pacman", "-U", "--noconfirm"])
+        .args(tool)
         .arg(pkg)
         .stdin(std::process::Stdio::null())
         .status()
@@ -517,7 +532,7 @@ fn apply_arch(pkg: &Path) -> Res<()> {
     match status.code() {
         Some(0) => {}
         Some(126) | Some(127) => return Err("a instalação foi cancelada (senha não confirmada)".into()),
-        _ => return Err(format!("o pacman não instalou o pacote ({status})")),
+        _ => return Err(format!("o {} não instalou o pacote ({status})", tool[0])),
     }
     relaunch_after_exit(&std::env::current_exe().map_err(|e| e.to_string())?)
 }
@@ -587,8 +602,8 @@ fn apply_appimage(_: &Path) -> Res<()> {
 }
 
 #[cfg(not(unix))]
-fn apply_arch(_: &Path) -> Res<()> {
-    Err("pacman só no Linux".into())
+fn apply_package(_: &[&str], _: &Path) -> Res<()> {
+    Err("pacotes do sistema só no Linux".into())
 }
 
 #[cfg(not(unix))]

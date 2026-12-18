@@ -7,12 +7,15 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 type Waiter = Box<dyn FnOnce(&slint::Image)>;
 
 thread_local! {
     static MEM: RefCell<HashMap<String, slint::Image>> = RefCell::new(HashMap::new());
     static PENDING: RefCell<HashMap<String, Vec<Waiter>>> = RefCell::new(HashMap::new());
+    /// falhas seguidas de cada imagem; enquanto ela espera a próxima tentativa, continua em PENDING
+    static FAILS: RefCell<HashMap<String, u32>> = RefCell::new(HashMap::new());
 }
 
 /// Fila de downloads: os pedidos mais NOVOS saem primeiro (o que acabou de aparecer na tela
@@ -25,6 +28,11 @@ struct Queue {
 static QUEUE: OnceLock<Queue> = OnceLock::new();
 const MEM_MAX: usize = 3000;
 const DISK_MAX: u64 = 200 * 1024 * 1024;
+/// espera depois da 1ª falha; dobra a cada falha seguida, até RETRY_MAX
+const RETRY_MIN: Duration = Duration::from_secs(30);
+const RETRY_MAX: Duration = Duration::from_secs(600);
+/// cada redesenho da tela pede a imagem de novo: guarda só alguns avisos por imagem
+const WAITERS_MAX: usize = 16;
 
 fn dir() -> PathBuf {
     telespec_core::config::cache_dir().join("images")
@@ -63,25 +71,33 @@ fn queue() -> &'static Queue {
     q
 }
 
-fn fetch(url: &str) -> Option<Vec<u8>> {
+/// Os bytes da imagem, ou quanto o servidor pediu para esperar (Retry-After), se pediu.
+fn fetch(url: &str) -> Result<Vec<u8>, Option<Duration>> {
     let p = disk_path(url);
     if let Ok(b) = std::fs::read(&p) {
-        return Some(b);
+        return Ok(b);
     }
     let r = match telespec_core::util::http().get(url).send() {
         Ok(r) => r,
         Err(e) => {
             log::debug!("imagem {url}: {e}");
-            return None;
+            return Err(None);
         }
     };
     if !r.status().is_success() {
         log::debug!("imagem {url}: {}", r.status());
-        return None;
+        let after = r.headers().get("Retry-After").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
+        return Err(after.map(Duration::from_secs));
     }
-    let b = r.bytes().ok()?.to_vec();
+    let b = r.bytes().map_err(|_| None)?.to_vec();
     let _ = std::fs::write(&p, &b);
-    Some(b)
+    Ok(b)
+}
+
+/// Quanto esperar depois da falha número `fails` (1 = primeira).
+fn retry_delay(fails: u32, after: Option<Duration>) -> Duration {
+    let d = RETRY_MIN * 2u32.pow(fails.saturating_sub(1).min(10));
+    d.max(after.unwrap_or_default()).min(RETRY_MAX)
 }
 
 /// Apaga as imagens mais antigas quando o cache em disco passa de 200 MB.
@@ -108,11 +124,27 @@ fn trim_disk() {
     }
 }
 
-fn deliver(url: String, bytes: Option<Vec<u8>>) {
+fn deliver(url: String, bytes: Result<Vec<u8>, Option<Duration>>) {
+    let after = bytes.as_ref().err().copied().flatten();
     let img = bytes
+        .ok()
         .and_then(|b| slint::Image::load_from_data(&b, None).ok())
         .unwrap_or_default();
-    if img.size().width > 0 {
+    if img.size().width == 0 {
+        // avisar agora faria a tela redesenhar e pedir de novo na hora, sem parar (a Kick respondia 429
+        // a dezenas de pedidos por segundo): os avisos esperam a hora da próxima tentativa
+        let _ = std::fs::remove_file(disk_path(&url)); // resposta que não é imagem
+        let n = FAILS.with(|f| {
+            let mut f = f.borrow_mut();
+            let n = f.entry(url.clone()).or_default();
+            *n += 1;
+            *n
+        });
+        slint::Timer::single_shot(retry_delay(n, after), move || notify(&url, &slint::Image::default()));
+        return;
+    }
+    FAILS.with(|f| f.borrow_mut().remove(&url));
+    {
         MEM.with(|m| {
             let mut m = m.borrow_mut();
             if m.len() > MEM_MAX {
@@ -121,9 +153,14 @@ fn deliver(url: String, bytes: Option<Vec<u8>>) {
             m.insert(url.clone(), img.clone());
         });
     }
-    let waiters = PENDING.with(|p| p.borrow_mut().remove(&url)).unwrap_or_default();
+    notify(&url, &img);
+}
+
+/// Avisa quem espera a imagem. Com imagem vazia (falhou), o redesenho é que pede de novo.
+fn notify(url: &str, img: &slint::Image) {
+    let waiters = PENDING.with(|p| p.borrow_mut().remove(url)).unwrap_or_default();
     for w in waiters {
-        w(&img);
+        w(img);
     }
 }
 
@@ -139,8 +176,12 @@ pub fn get(url: &str, ready: impl FnOnce(&slint::Image) + 'static) -> slint::Ima
     let first = PENDING.with(|p| {
         let mut p = p.borrow_mut();
         let list = p.entry(url.to_string()).or_default();
-        list.push(Box::new(ready));
-        list.len() == 1
+        if list.len() < WAITERS_MAX {
+            list.push(Box::new(ready));
+            list.len() == 1
+        } else {
+            false
+        }
     });
     if first {
         let q = queue();
@@ -170,6 +211,58 @@ pub fn from_bytes(url: &str, bytes: &[u8]) -> slint::Image {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn espera_entre_tentativas() {
+        let s = Duration::from_secs;
+        assert_eq!(retry_delay(1, None), s(30));
+        assert_eq!(retry_delay(3, None), s(120));
+        assert_eq!(retry_delay(50, None), RETRY_MAX);
+        assert_eq!(retry_delay(1, Some(s(90))), s(90));
+        assert_eq!(retry_delay(1, Some(s(99999))), RETRY_MAX);
+    }
+
+    /// Imagem que falha: os redesenhos não pedem de novo até a hora da próxima tentativa.
+    #[test]
+    fn falha_nao_vira_rajada() {
+        let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/falha.jpg", srv.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for c in srv.incoming() {
+                let mut c = c.unwrap();
+                let _ = c.read(&mut [0; 2048]);
+                let _ = c.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 45\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                let _ = tx.send(());
+            }
+        });
+        let pedido = || rx.recv_timeout(Duration::from_millis(400)).is_ok();
+        assert_eq!(fetch(&url), Err(Some(Duration::from_secs(45))));
+        assert!(pedido());
+
+        let avisos = std::rc::Rc::new(std::cell::Cell::new(0));
+        let redesenha = || {
+            let a = avisos.clone();
+            get(&url, move |_| a.set(a.get() + 1));
+        };
+        redesenha();
+        assert!(pedido());
+        deliver(url.clone(), Err(None)); // no app quem chama é o laço de eventos
+        assert_eq!(avisos.get(), 0);
+        for _ in 0..200 {
+            redesenha();
+        }
+        assert!(!pedido(), "pediu de novo antes da hora");
+        // chegou a hora: avisa a tela, que pede mais uma vez
+        notify(&url, &slint::Image::default());
+        assert_eq!(avisos.get(), WAITERS_MAX);
+        redesenha();
+        assert!(pedido());
+        assert!(!pedido());
+    }
+
     /// TELESPEC_IMG_DIR=<pasta> cargo test decode_cache -- --nocapture
     #[test]
     fn decode_cache() {

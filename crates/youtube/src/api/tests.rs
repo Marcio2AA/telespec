@@ -238,3 +238,20 @@ fn rede_vod() {
     println!("probe vídeo {first}: {}", probe(&r.formats[&first], 3));
     println!("probe áudio {}: {}", r.audio, probe(&r.formats[&r.audio], 3));
 }
+
+/// Com o RPM e o yt-dlp do sistema instalados, vale o do pacote.
+#[test]
+fn ytdlp_do_pacote_vem_antes_do_sistema() {
+    let d = std::env::temp_dir().join(format!("telespec-ytdlp-{}", std::process::id()));
+    let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
+    std::fs::create_dir_all(d.join("bin")).unwrap();
+    std::fs::create_dir_all(d.join("lib/telespec")).unwrap();
+    let exe = d.join("bin/telespec");
+    assert_eq!(super::ytdlp_bundled(&exe), None);
+    std::fs::write(d.join("bin").join(name), "sistema").unwrap();
+    let achado = || std::fs::read_to_string(super::ytdlp_bundled(&exe).unwrap()).unwrap();
+    assert_eq!(achado(), "sistema");
+    std::fs::write(d.join("lib/telespec").join(name), "pacote").unwrap();
+    assert_eq!(achado(), "pacote");
+    let _ = std::fs::remove_dir_all(&d);
+}

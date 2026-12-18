@@ -19,6 +19,7 @@ PATTERNS = {
     "macos-arm64": "TeleSpec-*-macos-arm64.dmg",
     "appimage-x86_64": "TeleSpec-*-x86_64.AppImage",
     "arch-x86_64": "telespec-*-x86_64.pkg.tar.zst",
+    "fedora-x86_64": "telespec-*.x86_64.rpm",
 }
 
 
@@ -29,14 +30,19 @@ def main():
     cargo = (ROOT / "Cargo.toml").read_text()
     app_ver = re.search(r'\[workspace\.package\]\s*version = "(.+?)"', cargo).group(1)
     pkg_ver = re.search(r"^pkgver=(.+)$", (ROOT / "packaging/arch/PKGBUILD").read_text(), re.M).group(1)
-    if not (version == app_ver == pkg_ver):
-        sys.exit(f"versões não batem: tag {version}, Cargo.toml {app_ver}, PKGBUILD {pkg_ver}")
+    rpm_ver = re.search(r"^Version: *(.+)$", (ROOT / "packaging/fedora/telespec.spec").read_text(), re.M).group(1)
+    if not (version == app_ver == pkg_ver == rpm_ver):
+        sys.exit(f"versões não batem: tag {version}, Cargo.toml {app_ver}, PKGBUILD {pkg_ver}, spec {rpm_ver}")
 
     files = {}
     for kind, pat in PATTERNS.items():
         found = sorted(dist.rglob(pat))
         if not found and kind == "macos-arm64" and os.environ.get("TELESPEC_SEM_MACOS"):
             print("aviso: sem pacote do macOS nesta versão")
+            continue
+        if not found and kind == "fedora-x86_64":
+            # é compilado à mão (packaging/fedora/build.sh), fora do CI
+            print("aviso: sem o RPM do Fedora nesta versão")
             continue
         if len(found) != 1:
             sys.exit(f"{kind}: esperava 1 arquivo {pat}, achei {len(found)}")

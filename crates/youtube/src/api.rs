@@ -1442,6 +1442,12 @@ fn pot_dir() -> Option<std::path::PathBuf> {
     c.into_iter().find(|d| d.join("plugins").is_dir() && d.join("server/src/main.ts").is_file() && d.join("server/node_modules").is_dir())
 }
 
+/// O deno que vem na pasta do bgutil (pacotes com tudo dentro); None = só o do sistema.
+fn bundled_deno() -> Option<std::path::PathBuf> {
+    let p = pot_dir()?.join(if cfg!(windows) { "deno.exe" } else { "deno" });
+    p.is_file().then_some(p)
+}
+
 static POT_SERVER: Mutex<Option<std::process::Child>> = Mutex::new(None);
 
 fn pot_ping() -> bool {
@@ -1469,8 +1475,7 @@ fn pot_active() -> bool {
             return Some(true);
         }
         // o deno que vem na pasta (pacotes com tudo dentro) ou o do sistema
-        let deno = d.join(if cfg!(windows) { "deno.exe" } else { "deno" });
-        let deno = if deno.is_file() { deno } else { "deno".into() };
+        let deno = bundled_deno().unwrap_or_else(|| "deno".into());
         let mut cmd = std::process::Command::new(deno);
         #[cfg(windows)]
         {
@@ -1576,16 +1581,21 @@ fn cookie_file(cookies: &BTreeMap<String, String>) -> Res<std::path::PathBuf> {
 }
 
 /// Caminho do yt-dlp: TELESPEC_YTDLP, o que vem junto do app (pacotes do Windows, macOS e
-/// AppImage levam o yt-dlp ao lado do executável) ou o do PATH.
+/// AppImage levam o yt-dlp ao lado do executável; o RPM, em /usr/lib/telespec) ou o do PATH.
 pub fn ytdlp_bin() -> String {
     if let Some(p) = std::env::var("TELESPEC_YTDLP").ok().filter(|s| !s.is_empty()) {
         return p;
     }
+    let exe = std::env::current_exe().unwrap_or_default();
+    ytdlp_bundled(&exe).map_or_else(|| "yt-dlp".into(), |p| p.to_string_lossy().into_owned())
+}
+
+/// O yt-dlp que veio com o app. No RPM (<prefixo>/bin/telespec) o de <prefixo>/lib/telespec vem antes
+/// do vizinho do executável, que ali é o /usr/bin/yt-dlp do Fedora, sem o yt-dlp-ejs.
+fn ytdlp_bundled(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let dir = exe.parent()?;
     let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
-    if let Some(p) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(name))).filter(|p| p.is_file()) {
-        return p.to_string_lossy().into_owned();
-    }
-    "yt-dlp".into()
+    [dir.join("../lib/telespec").join(name), dir.join(name)].into_iter().find(|p| p.is_file())
 }
 
 fn ydl_extract1(url: &str, live_from_start: bool, process: bool, cookies: bool) -> Res<Value> {
@@ -1596,6 +1606,13 @@ fn ydl_extract1(url: &str, live_from_start: bool, process: bool, cookies: bool) 
         && let Some(d) = pot_dir()
     {
         cmd.arg("--plugin-dirs").arg(d.join("plugins"));
+    }
+    // com a sessão do navegador os links só saem resolvendo um desafio em JavaScript: sem dizer
+    // onde está o deno do pacote (fora do PATH), o yt-dlp não devolve nenhum formato
+    if let Some(deno) = bundled_deno() {
+        let mut a = std::ffi::OsString::from("deno:");
+        a.push(deno);
+        cmd.arg("--js-runtimes").arg(a);
     }
     if live_from_start {
         cmd.arg("--live-from-start");
@@ -1626,7 +1643,7 @@ fn ydl_extract1(url: &str, live_from_start: bool, process: bool, cookies: bool) 
     };
     let stderr = String::from_utf8_lossy(&out.stderr);
     for line in stderr.lines() {
-        if (line.starts_with("ERROR") || line.starts_with("WARNING")) && !line.contains("JavaScript runtime") {
+        if (line.starts_with("ERROR") || line.starts_with("WARNING")) && !(line.contains("JavaScript runtime") && !cookies) {
             log::info!("yt-dlp: {line}");
         }
     }

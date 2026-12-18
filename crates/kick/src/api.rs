@@ -143,9 +143,11 @@ pub fn channel(slug: &str) -> Res<Value> {
     get(&format!("{SITE}/api/v2/channels/{slug}"), &[])
 }
 
-/// Miniatura atual da live de um canal (pelo id do canal).
+/// Miniatura atual da live de um canal (pelo id do canal). O #t= muda a cada 5 min para ela não ficar
+/// velha no cache; é um fragmento (não vai no pedido) porque a Kick dá 400 com parâmetro desconhecido.
 pub fn thumbnail(channel_id: &str) -> String {
-    format!("{WEB}/v1/channels/{channel_id}/thumbnail.jpeg?height=720")
+    let t = telespec_core::util::now() as i64 / 300;
+    format!("{WEB}/v1/channels/{channel_id}/thumbnail.jpeg?height=720#t={t}")
 }
 
 /// Canal -> Item da interface (mesmo formato da Twitch); `channelId` e `chatroomId` vão em `extra`.
