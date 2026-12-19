@@ -77,6 +77,12 @@ export struct Item {
 }
 
 // Uma vaga da multistream (StreamSlot do Palco + estado do player mpv daquela vaga).
+// estatísticas para nerds de uma vaga: rótulos e valores, uma linha cada ("" = sem dados)
+export struct NerdStats {
+    labels: string,
+    values: string,
+}
+
 export struct SlotData {
     // índice fixo da vaga (0–3)
     index: int,
@@ -363,6 +369,10 @@ export global Backend {
     in property <bool> mute-all;
     // painel do chat aberto (começa com o valor salvo)
     in property <bool> chat-visible: true;
+    // estatísticas para nerds por cima de cada vídeo (botão 📊 e tecla I; começa com o valor salvo)
+    in property <bool> stats-visible: false;
+    // DERIVADO pelo Rust (a cada 1 s, só com stats-visible): texto das estatísticas de cada vaga (índice = vaga)
+    in property <[NerdStats]> stats;
 
     // ---------- chat
     // mensagens do chat da vaga chat-index
@@ -458,6 +468,7 @@ export global Backend {
     // Enter no seletor: se o texto é o login exato de uma live listada, abre e devolve true (o diálogo fecha)
     callback picker-enter(string) -> bool;
     callback save-chat-visible(bool);
+    callback save-stats-visible(bool);
     callback set-quality(/* vaga */ int, /* índice */ int);
     callback toggle-pause(/* vaga */ int);
     callback set-volume(/* vaga */ int, /* 0–100 */ int);

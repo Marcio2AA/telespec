@@ -42,6 +42,9 @@ export global PlayerCtl {
     public function toggle-chat() {
         Backend.save-chat-visible(!Backend.chat-visible);
     }
+    public function toggle-stats() {
+        Backend.save-stats-visible(!Backend.stats-visible);
+    }
     public function toggle-fullscreen() {
         Nav.fullscreen = !Nav.fullscreen;
     }
@@ -501,6 +504,14 @@ export component PlayerPage inherits Rectangle {
                             tip: UiPrefs.sidebar-visible ? "Ocultar a barra lateral (Ctrl+B)" : "Mostrar a barra lateral (Ctrl+B)";
                             clicked => {
                                 UiPrefs.set-sidebar-visible(!UiPrefs.sidebar-visible);
+                            }
+                        }
+                        TButton {
+                            ghost: true;
+                            icon-text: "📊";
+                            tip: Backend.stats-visible ? "Esconder as estatísticas para nerds (I)" : "Estatísticas para nerds (I)";
+                            clicked => {
+                                PlayerCtl.toggle-stats();
                             }
                         }
                         TButton {

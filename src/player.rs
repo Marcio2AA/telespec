@@ -181,6 +181,80 @@ impl Player {
         self.mpv.set("volume", &v.clamp(0, 130).to_string());
     }
 
+    /// Estatísticas para nerds: (rótulo, valor) lidos do mpv agora. Só o que o mpv souber.
+    pub fn stats(&self) -> Vec<(&'static str, String)> {
+        let g = |k: &str| self.mpv.get(k);
+        let num = |k: &str| g(k).trim().parse::<f64>().ok();
+        let mut out = Vec::new();
+        let (w, h) = (g("video-params/w"), g("video-params/h"));
+        if !w.is_empty() && !h.is_empty() {
+            let fps = num("estimated-vf-fps").or_else(|| num("container-fps")).filter(|f| *f > 0.0);
+            let mut v = format!("{w}×{h}");
+            if let Some(f) = fps {
+                v += &format!(" @ {f:.0} fps");
+            }
+            out.push(("Resolução", v));
+        }
+        let vcodec = g("video-format");
+        if !vcodec.is_empty() {
+            let hw = g("hwdec-current");
+            let dec = if hw.is_empty() || hw == "no" { "CPU".to_string() } else { hw };
+            // com decodificação por hardware o formato é o da superfície ("vaapi"): mostra o real
+            let mut pix = g("video-params/pixelformat");
+            if pix == dec {
+                pix = g("video-params/hw-pixelformat");
+            }
+            let mut v = format!("{vcodec} · decodificado: {dec}");
+            if !pix.is_empty() {
+                v += &format!(" · {pix}");
+            }
+            out.push(("Vídeo", v));
+        }
+        let (vb, ab) = (num("video-bitrate"), num("audio-bitrate"));
+        if vb.is_some() || ab.is_some() {
+            let mut parts = Vec::new();
+            if let Some(b) = vb {
+                parts.push(format!("{} vídeo", fmt_bits(b)));
+            }
+            if let Some(b) = ab {
+                parts.push(format!("{} áudio", fmt_bits(b)));
+            }
+            out.push(("Bitrate", parts.join(" · ")));
+        }
+        let acodec = g("audio-codec-name");
+        if !acodec.is_empty() {
+            let mut v = acodec;
+            if let Some(r) = num("audio-params/samplerate") {
+                v += &format!(" · {} kHz", dec1(r / 1000.0));
+            }
+            if let Some(c) = num("audio-params/channel-count") {
+                v += &format!(" · {c:.0} canais");
+            }
+            out.push(("Áudio", v));
+        }
+        if let Some(sp) = num("cache-speed") {
+            out.push(("Download", fmt_bits(sp * 8.0)));
+        }
+        if let Some(d) = num("demuxer-cache-duration") {
+            out.push(("Buffer", format!("{} s", dec1(d))));
+        }
+        let (vo, dec) = (num("frame-drop-count"), num("decoder-frame-drop-count"));
+        if vo.is_some() || dec.is_some() {
+            out.push((
+                "Quadros perdidos",
+                format!("{:.0} na tela · {:.0} no decodificador", vo.unwrap_or(0.0), dec.unwrap_or(0.0)),
+            ));
+        }
+        if let Some(a) = num("avsync") {
+            out.push(("Sincronia A/V", format!("{:+.3} s", a).replace('.', ",")));
+        }
+        let fmt = g("file-format");
+        if !fmt.is_empty() {
+            out.push(("Formato", fmt));
+        }
+        out
+    }
+
     /// Trata os eventos pendentes do mpv (thread da interface).
     pub fn handle_events(&mut self) -> Changes {
         let mut c = Changes::default();
@@ -274,5 +348,19 @@ impl Player {
             self.cpu_warned = true;
             c.software_decode = Some(self.height);
         }
+    }
+}
+
+/// Número com 1 casa e vírgula decimal ("44,1").
+fn dec1(x: f64) -> String {
+    format!("{x:.1}").replace('.', ",")
+}
+
+/// Bits por segundo legíveis ("6,2 Mb/s", "160 kb/s").
+pub fn fmt_bits(b: f64) -> String {
+    if b >= 1_000_000.0 {
+        format!("{:.1} Mb/s", b / 1_000_000.0).replace('.', ",")
+    } else {
+        format!("{:.0} kb/s", b / 1000.0)
     }
 }

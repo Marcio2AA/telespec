@@ -1636,6 +1636,93 @@ impl App {
         }
     }
 
+    // ================================================================ raids / hosts
+    /// O canal da sala `room` mandou o público para outro (raid da Twitch, host da Kick,
+    /// redirecionamento do YouTube): cada vaga com esse canal passa a tocar o destino, como o site.
+    /// Twitch/Kick informam o login/slug (`target`); o YouTube só o vídeo (`video_id`).
+    pub fn follow_raid(&mut self, platform: &str, room: &str, target: &str, name: &str, video_id: &str) {
+        let slots: Vec<usize> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let s = &self.slots[i];
+                s.platform() == platform && !s.info.vod && s.chat_login().eq_ignore_ascii_case(room)
+            })
+            .collect();
+        if slots.is_empty() {
+            return;
+        }
+        if platform == "youtube" {
+            if video_id.is_empty() {
+                return;
+            }
+            // o redirecionamento só traz o vídeo: o canal (id da vaga) vem do estado dele
+            let seqs: Vec<(usize, u64)> = slots.iter().map(|&i| (i, self.slots[i].seq)).collect();
+            let (vid, name) = (video_id.to_string(), name.to_string());
+            job(
+                move || telespec_youtube::api::video_status(&vid, true).map(|st| (vid, st)),
+                move |a, (vid, st)| {
+                    if st.channel_id.is_empty() {
+                        return;
+                    }
+                    let mut it = Item {
+                        platform: "youtube".into(),
+                        login: st.channel_id.clone(),
+                        video_id: vid,
+                        name: if st.name.is_empty() { name } else { st.name.clone() },
+                        title: st.title.clone(),
+                        viewers: st.viewers,
+                        live: true,
+                        ..Default::default()
+                    };
+                    if it.name.is_empty() {
+                        it.name = it.login.clone();
+                    }
+                    // só as vagas que ainda estão na mesma live
+                    let still: Vec<usize> = seqs.iter().filter(|(i, s)| a.slots[*i].seq == *s).map(|(i, _)| *i).collect();
+                    a.raid_to(still, &it);
+                },
+                |_, e| log::info!("redirecionamento do YouTube: {e}"),
+            );
+            return;
+        }
+        if target.is_empty() {
+            return;
+        }
+        let it = Item {
+            platform: platform.into(),
+            login: target.to_lowercase(),
+            name: if name.is_empty() { target.to_string() } else { name.to_string() },
+            ..Default::default()
+        };
+        self.raid_to(slots, &it);
+    }
+
+    /// Troca as vagas `slots` para o canal `to` (ou, se ele já estiver aberto noutra vaga, fecha
+    /// estas e seleciona aquela).
+    fn raid_to(&mut self, slots: Vec<usize>, to: &Item) {
+        for i in slots {
+            if !self.order.contains(&i) {
+                continue;
+            }
+            let from = if self.slots[i].info.name.is_empty() { self.slots[i].login().to_string() } else { self.slots[i].info.name.clone() };
+            if let Some(j) = self.index_of(to) {
+                if j != i {
+                    self.toast(format!("{from} mandou o público para {}, que já está aberto", to.name));
+                    let focused = self.focus == i;
+                    self.remove_stream(i);
+                    if focused {
+                        self.set_focus(j);
+                    }
+                }
+                continue;
+            }
+            self.toast(format!("{from} mandou o público para {}: seguindo", to.name));
+            self.slot_open(i, to);
+        }
+    }
+
     pub fn multi_layout(&self) -> String {
         let l = self.cfg.str("multi_layout");
         if l.is_empty() { "grid".into() } else { l }

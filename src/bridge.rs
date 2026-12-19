@@ -44,6 +44,8 @@ struct Models {
     comments: Rc<VecModel<ui::CommentRow>>,
     comment_sorts: Rc<VecModel<SharedString>>,
     chat_unread: Rc<VecModel<bool>>,
+    /// estatísticas para nerds de cada vaga (índice = vaga)
+    stats: Rc<VecModel<ui::NerdStats>>,
     yt_channels: Rc<VecModel<ui::YtChannelChoice>>,
     yt_accounts: Rc<VecModel<ui::YtAccount>>,
 }
@@ -672,6 +674,7 @@ impl Ui {
         update_model(&self.m.chat_unread, self.unread.to_vec());
         let b = w.global::<ui::Backend>();
         set!(b, get_chat_visible, set_chat_visible, a.cfg.0.get("chat_visible").and_then(|v| v.as_bool()).unwrap_or(true));
+        set!(b, get_stats_visible, set_stats_visible, a.cfg.bool("stats_visible"));
     }
 }
 
@@ -760,6 +763,9 @@ fn chat_event(platform: &'static str, ev: ChatEvent) {
         ChatEvent::ConnectedChanged => sync_slots_only(),
         ChatEvent::AuthFailed => {
             with_app(|a| a.chat_auth_failed());
+        }
+        ChatEvent::Raid { room, target, name, video_id } => {
+            with_app(|a| a.follow_raid(platform, &room, &target, &name, &video_id));
         }
         ChatEvent::SendFailed { error, .. } => {
             if let Some(w) = win() {
@@ -1053,6 +1059,7 @@ pub fn install(w: &ui::AppWindow) -> Result<(), slint::PlatformError> {
         b.set_comments(m.comments.clone().into());
         b.set_comment_sorts(m.comment_sorts.clone().into());
         b.set_chat_unread(m.chat_unread.clone().into());
+        b.set_stats(m.stats.clone().into());
         b.set_yt_channels(m.yt_channels.clone().into());
         b.set_yt_accounts(m.yt_accounts.clone().into());
     }
@@ -1106,13 +1113,85 @@ pub fn start_timers() -> Vec<slint::Timer> {
             sync_slots_only();
         }
     });
+    let stats = slint::Timer::default();
+    stats.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), refresh_stats);
     let follow = slint::Timer::default();
     follow.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(120), || {
         if peek(|a| a.ready).unwrap_or(false) {
             with_app(|a| a.refresh_followed());
         }
     });
-    vec![t, ad, follow]
+    vec![t, ad, stats, follow]
+}
+
+/// Estatísticas para nerds: lê o mpv de cada vaga aberta (só com o painel ligado).
+fn refresh_stats() {
+    let Some(rows) = peek(|a| {
+        if !a.cfg.bool("stats_visible") {
+            return None;
+        }
+        Some(
+            (0..MAX_STREAMS)
+                .map(|i| {
+                    let sl = &a.slots[i];
+                    if !sl.active() {
+                        return (String::new(), String::new());
+                    }
+                    let plat = match sl.platform() {
+                        "kick" => "Kick",
+                        "youtube" => "YouTube",
+                        _ => "Twitch",
+                    };
+                    let v = sl.variants.get(sl.quality);
+                    let q = v.map(|v| app::quality_label(&v.name)).unwrap_or_default();
+                    let mut variant = String::new();
+                    if let Some(v) = v {
+                        let mut p = Vec::new();
+                        if v.bandwidth > 0 {
+                            p.push(crate::player::fmt_bits(v.bandwidth as f64));
+                        }
+                        if !v.codecs.is_empty() {
+                            p.push(v.codecs.clone());
+                        }
+                        variant = p.join(" · ");
+                    }
+                    let mut head = plat.to_string();
+                    if !q.is_empty() {
+                        head += &format!(" · {q}");
+                    }
+                    if sl.ad {
+                        head += " · anúncio bloqueado";
+                    }
+                    (head, variant)
+                })
+                .collect::<Vec<_>>(),
+        )
+    })
+    .flatten() else {
+        return;
+    };
+    with_ui(|u| {
+        let texts: Vec<ui::NerdStats> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, (head, variant))| {
+                if head.is_empty() {
+                    return ui::NerdStats::default();
+                }
+                let mut lines: Vec<(&str, String)> = vec![("Plataforma", head)];
+                if !variant.is_empty() {
+                    lines.push(("Qualidade (lista)", variant));
+                }
+                match &u.players[i] {
+                    Some(p) if !p.idle => lines.extend(p.stats()),
+                    _ => lines.push(("Player", "carregando…".into())),
+                }
+                let join = |f: &dyn Fn(&(&str, String)) -> String| lines.iter().map(f).collect::<Vec<_>>().join("\n");
+                ui::NerdStats { labels: s(&join(&|l| l.0.to_string())), values: s(&join(&|l| l.1.clone())) }
+            })
+            .collect();
+        update_model(&u.m.stats, texts);
+    });
 }
 
 /// Fecha tudo (janela fechada).
@@ -1326,6 +1405,16 @@ fn wire_backend(w: &ui::AppWindow) {
     });
     b.on_save_chat_visible(|v| {
         with_app(|a| a.save_chat_visible(v));
+    });
+    b.on_save_stats_visible(|v| {
+        with_app(|a| {
+            a.cfg.set("stats_visible", json!(v));
+            a.cfg.save();
+        });
+        if let Some(w) = win() {
+            w.global::<ui::Backend>().set_stats_visible(v);
+        }
+        refresh_stats();
     });
     b.on_set_quality(|i, q| {
         with_app(|a| a.set_quality(i as usize, q as usize));

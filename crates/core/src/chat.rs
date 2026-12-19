@@ -68,6 +68,10 @@ pub enum ChatEvent {
     AuthFailed,
     /// envio falhou
     SendFailed { room: String, error: String },
+    /// o canal da sala `room` mandou o público para outro (raid da Twitch, host da Kick,
+    /// redirecionamento do YouTube): o app segue. `target` = login/slug do destino (vazio no
+    /// YouTube, que só informa o vídeo em `video_id`); `name` = nome exibido do destino.
+    Raid { room: String, target: String, name: String, video_id: String },
 }
 
 pub type ChatSink = Arc<dyn Fn(ChatEvent) + Send + Sync>;

@@ -291,6 +291,8 @@ pub struct TwitchChat {
     st: Mutex<State>,
     cv: Condvar,
     me: Weak<TwitchChat>,
+    /// raids dos canais abertos (Hermes), avisadas pelo mesmo sink
+    raids: Arc<crate::raids::RaidWatch>,
 }
 
 fn line(room: &str, l: ChatLine) -> ChatEvent {
@@ -304,7 +306,9 @@ fn system(text: impl Into<String>) -> ChatLine {
 impl TwitchChat {
     /// Cria o cliente (anônimo) e a thread da conexão; só conecta quando entrar num canal.
     pub fn new(sink: ChatSink) -> Arc<TwitchChat> {
+        let raids = crate::raids::RaidWatch::new(sink.clone());
         let c = Arc::new_cyclic(|me| TwitchChat {
+            raids,
             sink,
             st: Mutex::new(State { me_color: "#9146FF".into(), ..Default::default() }),
             cv: Condvar::new(),
@@ -640,6 +644,7 @@ impl ChatClient for TwitchChat {
             return;
         }
         st.empty_since = None;
+        self.raids.watch(&c);
         st.channels.insert(
             c.clone(),
             Channel {
@@ -669,6 +674,7 @@ impl ChatClient for TwitchChat {
             return;
         }
         st.channels.remove(&c);
+        self.raids.unwatch(&c);
         if let (true, Some(out)) = (st.connected, st.out.as_ref()) {
             let _ = out.send(format!("PART #{c}"));
         }
@@ -680,6 +686,9 @@ impl ChatClient for TwitchChat {
     fn leave(&self) {
         let mut st = self.st.lock().unwrap();
         let chans: Vec<String> = st.channels.drain().map(|x| x.0).collect();
+        for c in &chans {
+            self.raids.unwatch(c);
+        }
         if let (true, Some(out)) = (st.connected, st.out.as_ref()) {
             for c in &chans {
                 let _ = out.send(format!("PART #{c}"));

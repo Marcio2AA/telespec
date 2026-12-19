@@ -1,7 +1,7 @@
 // Uma live da multistream: vídeo (textura do mpv) + status, selo de anúncio e, com várias lives,
 // nome do canal, botão de fechar e borda de seleção.
 import { Theme } from "Theme.slint";
-import { SlotData, Backend } from "backend.slint";
+import { SlotData, Backend, NerdStats } from "backend.slint";
 import { TButton } from "TButton.slint";
 import { Avatar } from "Avatar.slint";
 import { Busy } from "widgets.slint";
@@ -170,6 +170,64 @@ export component StreamTile inherits Rectangle {
             tip: "Fechar esta live";
             clicked => {
                 Backend.remove-stream(root.slot.index);
+            }
+        }
+    }
+
+    // ---------- estatísticas para nerds (botão 📊 / tecla I), no canto de cima à esquerda
+    property <NerdStats> nerd: root.slot.index < Backend.stats.length ? Backend.stats[root.slot.index] : { labels: "", values: "" };
+    if Backend.stats-visible && root.slot.active && root.nerd.labels != "": Rectangle {
+        x: root.small ? 6px : 12px;
+        // com várias lives o topo é do nome do canal
+        y: root.multi ? 44px : (root.small ? 6px : 12px);
+        width: Math.min(stats-col.preferred-width + 28px, root.width - 2 * self.x);
+        height: Math.min(stats-col.preferred-height + 16px, root.height - self.y - 6px);
+        border-radius: 8px;
+        background: #000000c8;
+        border-width: 1px;
+        border-color: #ffffff30;
+        clip: true;
+        stats-col := VerticalLayout {
+            x: 10px;
+            y: 8px;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: "Estatísticas para nerds";
+                    color: white;
+                    font-size: root.small ? 11px : 12px;
+                    font-weight: 700;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "✕";
+                    color: #d0d0d0;
+                    font-size: root.small ? 11px : 12px;
+                    vertical-alignment: center;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            Backend.save-stats-visible(false);
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    text: root.nerd.labels;
+                    color: #a8a8a8;
+                    font-size: root.small ? 10px : 12px;
+                    line-height-factor: 1.25;
+                }
+                Text {
+                    text: root.nerd.values;
+                    color: #f0f0f0;
+                    font-size: root.small ? 10px : 12px;
+                    line-height-factor: 1.25;
+                }
             }
         }
     }

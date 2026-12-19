@@ -320,10 +320,40 @@ impl YouTubeChat {
                 (self.sink)(ChatEvent::Deleted { room: room.clone(), msg_id: vs(&x["targetItemId"]), login: String::new() });
             } else if let Some(x) = a.get("markChatItemsByAuthorAsDeletedAction") {
                 (self.sink)(ChatEvent::Deleted { room: room.clone(), msg_id: String::new(), login: vs(&x["externalChannelId"]) });
+            } else if let Some((vid, name)) = redirect_target(&a) {
+                let cur = self.rooms.lock().unwrap().get(login).map(|r| r.video_id.clone()).unwrap_or_default();
+                if vid != cur {
+                    log::info!("redirecionamento do YouTube: {login} ({cur}) -> {vid}");
+                    (self.sink)(ChatEvent::Raid { room: room.clone(), target: String::new(), name, video_id: vid });
+                }
             }
             // replaceChatItemAction: ignorado, como no Palco
         }
     }
+}
+
+/// Redirecionamento ao vivo ("raid" do YouTube): quando a live acaba e o canal manda o público
+/// para outra, o chat recebe a faixa `liveChatBannerRedirectRenderer` ("Don't miss out! People are
+/// going to watch something from <nome>") com o botão "Go now" apontando o vídeo de destino.
+/// A MESMA faixa avisa quem chega ("<nome> and their viewers just joined"), mas aí o botão abre
+/// a ajuda, sem vídeo: só a de saída tem `watchEndpoint`. Devolve (vídeo, nome do destino).
+pub fn redirect_target(action: &Value) -> Option<(String, String)> {
+    let r = &action["addBannerToLiveChatCommand"]["bannerRenderer"]["liveChatBannerRenderer"]["contents"]
+        ["liveChatBannerRedirectRenderer"];
+    if !r.is_object() {
+        return None;
+    }
+    let b = &r["inlineActionButton"]["buttonRenderer"];
+    let vid = [&b["command"], &b["navigationEndpoint"], &b["serviceEndpoint"]]
+        .iter()
+        .map(|e| vs(&e["watchEndpoint"]["videoId"]))
+        .find(|v| !v.is_empty())?;
+    let name = r["bannerMessage"]["runs"]
+        .as_array()
+        .and_then(|runs| runs.iter().find(|x| x["bold"].as_bool() == Some(true)))
+        .map(|x| vs(&x["text"]).trim().to_string())
+        .unwrap_or_default();
+    Some((vid, name))
 }
 
 fn author(r: &Value) -> String {
@@ -475,6 +505,31 @@ impl ChatClient for YouTubeChat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// faixas reais (amostras de jonz94/youtube-js-raw-data-dumper), encurtadas
+    fn banner(contents: Value) -> Value {
+        json!({"addBannerToLiveChatCommand": {"bannerRenderer": {"liveChatBannerRenderer": {
+            "contents": contents, "actionId": "x", "bannerType": "LIVE_CHAT_BANNER_TYPE_CROSS_CHANNEL_REDIRECT"}}}})
+    }
+
+    #[test]
+    fn redirecionamento() {
+        let saida = banner(json!({"liveChatBannerRedirectRenderer": {
+            "bannerMessage": {"runs": [{"text": "Don't miss out! People are going to watch something from "},
+                {"text": "洛可洛斯特Loco Lost", "bold": true}]},
+            "inlineActionButton": {"buttonRenderer": {"text": {"runs": [{"text": "Go now"}]},
+                "command": {"commandMetadata": {"webCommandMetadata": {"url": "/watch?v=U9xhA27lySE"}},
+                    "watchEndpoint": {"videoId": "U9xhA27lySE"}}}}}}));
+        assert_eq!(redirect_target(&saida), Some(("U9xhA27lySE".into(), "洛可洛斯特Loco Lost".into())));
+        let chegada = banner(json!({"liveChatBannerRedirectRenderer": {
+            "bannerMessage": {"runs": [{"text": "月下香幽芳YuFang", "bold": true},
+                {"text": " and their viewers just joined. Say hello!"}]},
+            "inlineActionButton": {"buttonRenderer": {"text": {"runs": [{"text": "Learn more"}]},
+                "command": {"urlEndpoint": {"url": "https://support.google.com/youtube/answer/10359590?hl=en"}}}}}}));
+        assert_eq!(redirect_target(&chegada), None);
+        let fixada = banner(json!({"liveChatBannerHeaderRenderer": {}}));
+        assert_eq!(redirect_target(&fixada), None);
+    }
 
     #[test]
     fn mensagens() {

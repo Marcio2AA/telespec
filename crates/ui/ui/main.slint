@@ -125,6 +125,10 @@ export component AppWindow inherits Window {
                 PlayerCtl.toggle-chat();
                 return accept;
             }
+            if e.text == "i" || e.text == "I" {
+                PlayerCtl.toggle-stats();
+                return accept;
+            }
             if e.text == Key.LeftArrow {
                 PlayerCtl.seek-by(-10);
                 return accept;

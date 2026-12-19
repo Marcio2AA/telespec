@@ -59,6 +59,32 @@ fn room_of_channel(channel: &str) -> Option<String> {
     re.captures(channel).map(|c| c[1].to_string())
 }
 
+/// Tópico do canal (`channel.<id>`): é por ele que vem o host/raid para outro canal.
+fn channel_of_topic(channel: &str) -> Option<String> {
+    let id = channel.strip_prefix("channel.")?;
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.to_string())
+}
+
+fn chat_topic(chatroom_id: &str) -> String {
+    format!("chatrooms.{chatroom_id}.v2")
+}
+
+fn channel_topic(channel_id: &str) -> String {
+    format!("channel.{channel_id}")
+}
+
+/// Host/raid (`ChatMoveToSupportedChannelEvent`): (slug, nome) do canal de destino.
+/// O site ignora quando o destino é o próprio canal.
+pub fn host_target(data: &Value, own_slug: &str) -> Option<(String, String)> {
+    let h = data.get("hosted")?;
+    let slug = h.get("slug").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+    if slug.is_empty() || slug == own_slug.to_lowercase() {
+        return None;
+    }
+    let name = h.get("username").and_then(|v| v.as_str()).filter(|x| !x.is_empty()).unwrap_or(&slug).to_string();
+    Some((slug, name))
+}
+
 fn default_color(login: &str) -> &'static str {
     let h = login.bytes().fold(0xcbf29ce484222325u64, |a, b| (a ^ b as u64).wrapping_mul(0x100000001b3));
     DEFAULT_COLORS[(h % DEFAULT_COLORS.len() as u64) as usize]
@@ -76,6 +102,8 @@ struct Room {
     /// do dono do canal: o envio pela API oficial usa este id
     user_id: String,
     subscribed: bool,
+    /// `channel.<id>` assinado (host/raid); vazio = não
+    channel_sub: String,
     /// quantas vezes a sala foi aberta
     refs: u32,
     /// só tem o aviso "Conectando…" (é trocado pelo "Bem-vindo")
@@ -101,8 +129,8 @@ pub struct KickChat {
     me: Weak<KickChat>,
 }
 
-fn sub_msg(event: &str, chatroom_id: &str) -> String {
-    let mut data = json!({"channel": format!("chatrooms.{chatroom_id}.v2")});
+fn sub_msg(event: &str, topic: &str) -> String {
+    let mut data = json!({"channel": topic});
     if event == "pusher:subscribe" {
         data["auth"] = json!("");
     }
@@ -131,9 +159,15 @@ impl KickChat {
         }
         if room.subscribed && room.chatroom_id != chatroom_id {
             if let Some(tx) = &tx {
-                let _ = tx.send(sub_msg("pusher:unsubscribe", &room.chatroom_id));
+                let _ = tx.send(sub_msg("pusher:unsubscribe", &chat_topic(&room.chatroom_id)));
             }
             room.subscribed = false;
+        }
+        if !room.channel_sub.is_empty() && room.channel_sub != channel_id {
+            if let Some(tx) = &tx {
+                let _ = tx.send(sub_msg("pusher:unsubscribe", &channel_topic(&room.channel_sub)));
+            }
+            room.channel_sub.clear();
         }
         let new_user = room.user_id != user_id;
         room.chatroom_id = chatroom_id.into();
@@ -156,8 +190,12 @@ impl KickChat {
 
     fn subscribe(room: &mut Room, tx: &Sender<String>) {
         if !room.chatroom_id.is_empty() && !room.subscribed {
-            let _ = tx.send(sub_msg("pusher:subscribe", &room.chatroom_id));
+            let _ = tx.send(sub_msg("pusher:subscribe", &chat_topic(&room.chatroom_id)));
             room.subscribed = true;
+        }
+        if !room.channel_id.is_empty() && room.channel_sub.is_empty() {
+            let _ = tx.send(sub_msg("pusher:subscribe", &channel_topic(&room.channel_id)));
+            room.channel_sub = room.channel_id.clone();
         }
     }
 
@@ -186,9 +224,14 @@ impl KickChat {
             return;
         }
         let room = st.rooms.remove(slug).unwrap();
-        if st.connected && room.subscribed {
+        if st.connected {
             if let Some(tx) = &st.tx {
-                let _ = tx.send(sub_msg("pusher:unsubscribe", &room.chatroom_id));
+                if room.subscribed {
+                    let _ = tx.send(sub_msg("pusher:unsubscribe", &chat_topic(&room.chatroom_id)));
+                }
+                if !room.channel_sub.is_empty() {
+                    let _ = tx.send(sub_msg("pusher:unsubscribe", &channel_topic(&room.channel_sub)));
+                }
             }
         }
         // sem salas, a thread fecha a conexão depois de IDLE_CLOSE
@@ -237,6 +280,7 @@ impl KickChat {
                 st.connected = false;
                 for r in st.rooms.values_mut() {
                     r.subscribed = false;
+                    r.channel_sub.clear();
                 }
                 if !was && !st.rooms.is_empty() {
                     st.server = None; // nem chegou a conectar: a chave pode ter mudado; pergunta de novo
@@ -348,7 +392,20 @@ impl KickChat {
             }
             _ => {}
         }
-        let Some(chatroom) = room_of_channel(msg.get("channel").and_then(|v| v.as_str()).unwrap_or("")) else {
+        let topic = msg.get("channel").and_then(|v| v.as_str()).unwrap_or("");
+        if let Some(cid) = channel_of_topic(topic) {
+            if event == "App\\Events\\ChatMoveToSupportedChannelEvent" {
+                let slug = self.st.lock().unwrap().rooms.values().find(|r| r.channel_id == cid).map(|r| r.slug.clone());
+                if let Some(slug) = slug
+                    && let Some((target, name)) = host_target(&data, &slug)
+                {
+                    log::info!("host da Kick: {slug} -> {target}");
+                    (self.sink)(ChatEvent::Raid { room: slug, target, name, video_id: String::new() });
+                }
+            }
+            return;
+        }
+        let Some(chatroom) = room_of_channel(topic) else {
             return;
         };
         let found = {
@@ -438,6 +495,7 @@ impl ChatClient for KickChat {
                     channel_id: String::new(),
                     user_id: String::new(),
                     subscribed: false,
+                    channel_sub: String::new(),
                     refs: 1,
                     fresh: true,
                 },
@@ -530,8 +588,12 @@ mod tests {
         assert_eq!(room_of_channel("chatrooms.123.v2").as_deref(), Some("123"));
         assert_eq!(room_of_channel("channel.123"), None);
         // compara o JSON lido: a ordem das chaves muda se outro crate ligar o preserve_order
-        let got: Value = serde_json::from_str(&sub_msg("pusher:subscribe", "9")).unwrap();
+        let got: Value = serde_json::from_str(&sub_msg("pusher:subscribe", &chat_topic("9"))).unwrap();
         assert_eq!(got, json!({"data": {"auth": "", "channel": "chatrooms.9.v2"}, "event": "pusher:subscribe"}));
+        let got: Value = serde_json::from_str(&sub_msg("pusher:unsubscribe", &channel_topic("5"))).unwrap();
+        assert_eq!(got, json!({"data": {"channel": "channel.5"}, "event": "pusher:unsubscribe"}));
+        assert_eq!(channel_of_topic("channel.123").as_deref(), Some("123"));
+        assert_eq!(channel_of_topic("channel_123"), None);
     }
 
     #[test]
@@ -563,6 +625,29 @@ mod tests {
         assert!(chat.st.lock().unwrap().rooms.contains_key("canal")); // aberta 2x
         chat.part("canal");
         assert!(chat.st.lock().unwrap().rooms.is_empty());
+    }
+
+    #[test]
+    fn host_para_outro_canal() {
+        let got: Arc<Mutex<Vec<ChatEvent>>> = Default::default();
+        let g = got.clone();
+        let chat = KickChat::new(Arc::new(move |e| g.lock().unwrap().push(e)), KickAuth::new());
+        chat.join("origem");
+        chat.st.lock().unwrap().rooms.get_mut("origem").unwrap().channel_id = "55".into();
+        got.lock().unwrap().clear();
+        // formato que o site lê (JoinHostDialog): data.hosted.{slug,username}
+        let ev = |slug: &str| {
+            let d = json!({"channel": {"id": 55, "slug": "origem"}, "slug": slug,
+                "hosted": {"id": 9, "username": "Destino", "slug": slug, "viewers_count": 10, "is_live": true}});
+            json!({"event": "App\\Events\\ChatMoveToSupportedChannelEvent", "channel": "channel.55", "data": d.to_string()}).to_string()
+        };
+        chat.on_text(&ev("destino"));
+        chat.on_text(&ev("origem")); // para si mesmo: ignora
+        chat.on_text(&ev("destino").replace("channel.55", "channel.56")); // outro canal
+        let evs = got.lock().unwrap();
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(&evs[0], ChatEvent::Raid { room, target, name, .. }
+            if room == "origem" && target == "destino" && name == "Destino"));
     }
 
     /// Conecta de verdade ao Pusher e lê o chat da live mais vista por ~20 s.
