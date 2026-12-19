@@ -135,6 +135,7 @@ fn line(name: &str, color: Color, text: &str) -> ChatLine {
 
 fn main() {
     let page = std::env::var("TELESPEC_PAGE").unwrap_or_else(|_| "browse".into());
+    install_icon_fonts();
     let app = AppWindow::new().expect("janela");
     let b = app.global::<Backend>();
     let prefs = app.global::<UiPrefs>();

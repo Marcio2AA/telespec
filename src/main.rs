@@ -93,6 +93,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(all(unix, not(target_os = "macos")))]
     slint::set_xdg_app_id("telespec")?;
 
+    telespec_ui::install_icon_fonts();
     let w = AppWindow::new()?;
     app::install(app::App::new(bridge::chat_sink));
     bridge::install(&w)?;

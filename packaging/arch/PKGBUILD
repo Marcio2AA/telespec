@@ -1,11 +1,11 @@
 # Pacote do Arch Linux para o TeleSpec.
 # Build: o workflow do GitHub gera o tarball do código (git archive) ao lado deste arquivo e
 # roda `makepkg`. Para compilar à mão, a partir da raiz do repositório:
-#   git archive --prefix=telespec-1.0.7/ -o packaging/arch/telespec-1.0.7.tar.gz HEAD
+#   git archive --prefix=telespec-1.0.8/ -o packaging/arch/telespec-1.0.7.tar.gz HEAD
 #   cd packaging/arch && makepkg -si
 # O app da Kick embutido vem de TELESPEC_KICK_CLIENT_ID/SECRET no ambiente (fora do git).
 pkgname=telespec
-pkgver=1.0.7
+pkgver=1.0.8
 pkgrel=1
 pkgdesc="Player nativo de lives da Twitch, da Kick e do YouTube (Rust + Slint + libmpv)"
 arch=('x86_64')

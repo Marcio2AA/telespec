@@ -11,7 +11,7 @@
 %global _build_id_links none
 
 Name:           telespec
-Version:        1.0.7
+Version:        1.0.8
 Release:        1%{?dist}
 Summary:        Player nativo de lives da Twitch, da Kick e do YouTube
 License:        LicenseRef-custom
